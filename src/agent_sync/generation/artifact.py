@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+from shlex import join
 from typing import Final
 
 from agent_sync.document import render_front_matter
@@ -23,6 +25,13 @@ CURSOR_HOOK_EVENTS: Final[dict[str, str]] = {
     "SubagentStop": "subagentStop",
     "Stop": "stop",
 }
+
+
+def cursor_stop_command(command: str) -> str:
+    """Run the adapter inline so registration works from custom output roots."""
+
+    adapter = Path(__file__).with_name("portable_stop.py").read_text(encoding="utf-8")
+    return join(["python3", "-I", "-c", adapter, command])
 
 
 def has_generated_notice(content: str) -> bool:
@@ -92,7 +101,11 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
                                     {
                                         key: value
                                         for key, value in {
-                                            "command": handler.command,
+                                            "command": (
+                                                cursor_stop_command(handler.command)
+                                                if event == "Stop"
+                                                else handler.command
+                                            ),
                                             "matcher": group.matcher,
                                             "timeout": handler.timeout,
                                         }.items()

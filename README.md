@@ -232,8 +232,8 @@ they do not run `sessionStart` or `sessionEnd`; self-hosted workers do.
 
 Command handlers accept `type: "command"`, `command`, and an optional positive integer `timeout` in
 seconds. A top-level `description` and group-level `matcher` are optional. The command selects the
-entrypoint and may include its interpreter and arguments. Cursor's native schema preserves commands,
-matchers, and timeouts; it omits the unsupported description field. The canonical schema accepts only
+entrypoint and may include its interpreter and arguments. Cursor's native registration preserves
+matchers and timeouts and omits the unsupported description field. The canonical schema accepts only
 these documented shared events and fields; unknown or harness-specific options fail validation before
 outputs change. `SessionEnd` timeouts cannot exceed three seconds because Codex enforces that limit.
 Harness-only settings retain their native contracts.
@@ -245,7 +245,7 @@ fails before generated files change, including in dry runs.
 
 Commands must reference an existing canonical file using its repository-relative path, absolute
 path, or the quoted Git-root form shown above. Dynamic path variables and indirect launcher names
-cannot establish registration coverage. Commands and matchers are emitted without rewriting.
+cannot establish registration coverage. Native commands and matchers are emitted without rewriting.
 
 A hook folder can contain its entrypoint, imported modules and resources:
 
@@ -266,8 +266,16 @@ Registration is shared; input JSON, tool names, matcher semantics, outputs and l
 are owned by each harness. Write the entrypoint for the events it handles using the
 [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), and
 [Cursor](https://cursor.com/docs/hooks) contracts. For example, Cursor session hooks apply to local
-IDE sessions, while its cloud agents do not expose that same session lifecycle. Agent Sync does
-not add a runtime wrapper or normalize hook payloads.
+IDE sessions, while its cloud agents do not expose that same session lifecycle.
+
+Every registered `Stop` command uses the shared runtime protocol. The script reads `hook_event_name: "Stop"`,
+`session_id`, and the boolean `stop_hook_active` from stdin. It emits nothing (or an empty JSON
+object) to allow the turn to end, or `{"decision":"block","reason":"Finish the pending check."}`
+to request continuation. Native Codex and Claude commands already use this format. The generated
+Cursor command uses Python 3.9 or later and a POSIX shell to translate completed Stop events and map the
+reason to Cursor's follow-up message. Aborted and failed Cursor stops do not run portable handlers.
+Cursor presents the follow-up as a message, so its reason should be a reminder that grants no new
+authorization. Other hook events use their harness's native contract.
 
 Pointing commands to canonical scripts through the Git root keeps them usable from subdirectories
 and with custom source or output directories. Adjust the canonical path when using `agents-dir`.

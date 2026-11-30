@@ -1,6 +1,7 @@
 import os
 import json
 import subprocess
+from shlex import split
 from typing import get_args
 
 import pytest
@@ -23,6 +24,85 @@ from tests.factories import (
 
 class TestMirrorIntegration:
     """Test that complete mirroring converges on harness outputs."""
+
+    @pytest.mark.parametrize(
+        ("status", "loop_count", "runs", "continues"),
+        [
+            ("completed", 0, True, True),
+            ("completed", 1, True, False),
+            ("aborted", 0, False, False),
+            ("error", 0, False, False),
+        ],
+    )
+    async def test_portable_stop_registration_runs_with_native_cursor_payload(
+        self,
+        workspace: Workspace,
+        monkeypatch: pytest.MonkeyPatch,
+        status: str,
+        loop_count: int,
+        runs: bool,
+        continues: bool,
+    ) -> None:
+        """Test that generated Cursor commands translate Stop input and output."""
+
+        config = HooksConfigFactory.build()
+        groups = config.hooks["SessionStart"]
+        handler = groups[0].hooks[0]
+        config.hooks = {"Stop": groups}
+        materialize_hooks(workspace, config)
+        (agents_dir(workspace) / "hooks/session/start.py").write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "event = json.load(sys.stdin)\n"
+            "Path('stop-input.json').write_text(json.dumps(event))\n"
+            "if not event['stop_hook_active']:\n"
+            "    print(json.dumps({'decision': 'block', 'reason': 'Complete the check.'}))\n"
+        )
+        subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
+        mirror_harnesses(workspace, dry_run=False)
+
+        (workspace.root / "json.py").write_text("raise AssertionError('Unexpected project module import')\n")
+        shell = workspace.root / "configured shell"
+        shell.write_text('#!/bin/sh\nprintf ran > configured-shell-used\nexec /bin/sh "$@"\n')
+        shell.chmod(0o755)
+        monkeypatch.setenv("SHELL", str(shell))
+        cursor = json.loads((workspace.root / ".cursor/hooks.json").read_text())
+        hook = cursor["hooks"]["stop"][0]
+        assert "protocol" not in hook
+        for path in (".claude/settings.json", ".codex/hooks.json"):
+            config_data = json.loads((workspace.root / path).read_text())
+            native = config_data["hooks"]["Stop"][0]["hooks"][0]
+            assert "protocol" not in native
+            assert native["command"] == handler.command
+
+        invocation = subprocess.run(
+            hook["command"],
+            shell=True,
+            cwd=workspace.root,
+            input=json.dumps(
+                {
+                    "conversation_id": "portable-task",
+                    "session_id": "different-task",
+                    "status": status,
+                    "loop_count": loop_count,
+                }
+            ),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        observed = workspace.root / "stop-input.json"
+        assert observed.is_file() == runs
+        assert (workspace.root / "configured-shell-used").is_file() == runs
+        if runs:
+            event = json.loads(observed.read_text())
+            assert event["hook_event_name"] == "Stop"
+            assert event["session_id"] == "portable-task"
+            assert event["stop_hook_active"] is (loop_count > 0)
+        if continues:
+            assert json.loads(invocation.stdout) == {"followup_message": "Complete the check."}
+        else:
+            assert not invocation.stdout
 
     @pytest.mark.parametrize(
         "fault",
@@ -153,6 +233,10 @@ class TestMirrorIntegration:
         assert codex["hooks"] == claude_code["hooks"] == expected
         assert type(codex["hooks"][event][0]["hooks"][0]["timeout"]) is int
         assert config.description in codex["description"]
+        command = config.hooks[event][0].hooks[0].command
+        if event == "Stop":
+            command = cursor["hooks"]["stop"][0]["command"]
+            assert split(command)[-1] == config.hooks[event][0].hooks[0].command
         assert cursor == {
             "version": 1,
             "hooks": {
@@ -167,7 +251,7 @@ class TestMirrorIntegration:
                     "Stop": "stop",
                 }[event]: [
                     {
-                        "command": config.hooks[event][0].hooks[0].command,
+                        "command": command,
                         "timeout": config.hooks[event][0].hooks[0].timeout,
                     }
                 ],
