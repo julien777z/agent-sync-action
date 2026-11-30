@@ -1,8 +1,11 @@
 import json
+from pathlib import Path
+from shlex import join
 from typing import Final
 
 from agent_sync.document import render_front_matter
 from agent_sync.models.generation import GenerationContext
+from agent_sync.models.hooks import HookEvent, HooksConfig
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedLink, GeneratedOutput, Harness
 from agent_sync.source import resolve_agent_model
 from agent_sync.utils import ensure_trailing_newline
@@ -23,6 +26,24 @@ CURSOR_HOOK_EVENTS: Final[dict[str, str]] = {
     "SubagentStop": "subagentStop",
     "Stop": "stop",
 }
+
+
+def hook_command(harness: Harness, event: HookEvent, command: str) -> str:
+    """Embed the shared runtime so hooks work from any generated output root."""
+
+    adapter = Path(__file__).with_name("hook_runtime.py").read_text(encoding="utf-8")
+    return join(["python3", "-I", "-c", adapter, harness.value, event, command])
+
+
+def wrap_hook_commands(config: HooksConfig, harness: Harness) -> HooksConfig:
+    """Translate each configured command without changing its registration settings."""
+
+    generated = config.model_copy(deep=True)
+    for event, groups in generated.hooks.items():
+        for group in groups:
+            for handler in group.hooks:
+                handler.command = hook_command(harness, event, handler.command)
+    return generated
 
 
 def has_generated_notice(content: str) -> bool:
@@ -79,6 +100,10 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
     if context.hook_config is None:
         return outputs
 
+    if harness is Harness.CLAUDE_CODE:
+        return outputs
+
+    config = wrap_hook_commands(context.hook_config, harness)
     if harness is Harness.CURSOR:
         outputs.append(
             GeneratedFile(
@@ -101,7 +126,7 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
                                     for group in groups
                                     for handler in group.hooks
                                 ]
-                                for event, groups in context.hook_config.hooks.items()
+                                for event, groups in config.hooks.items()
                             },
                         },
                         indent=2,
@@ -116,8 +141,8 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
     if harness is not Harness.CODEX:
         return outputs
 
-    values = context.hook_config.model_dump(by_alias=True, exclude_none=True)
-    description = context.hook_config.description
+    values = config.model_dump(by_alias=True, exclude_none=True)
+    description = config.description
     values["description"] = "\n\n".join(part for part in (GENERATED_FILE_NOTICE, description) if part)
 
     outputs.append(

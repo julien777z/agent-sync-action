@@ -232,8 +232,8 @@ they do not run `sessionStart` or `sessionEnd`; self-hosted workers do.
 
 Command handlers accept `type: "command"`, `command`, and an optional positive integer `timeout` in
 seconds. A top-level `description` and group-level `matcher` are optional. The command selects the
-entrypoint and may include its interpreter and arguments. Cursor's native schema preserves commands,
-matchers, and timeouts; it omits the unsupported description field. The canonical schema accepts only
+entrypoint and may include its interpreter and arguments. Cursor's native registration preserves
+matchers and timeouts and omits the unsupported description field. The canonical schema accepts only
 these documented shared events and fields; unknown or harness-specific options fail validation before
 outputs change. `SessionEnd` timeouts cannot exceed three seconds because Codex enforces that limit.
 Harness-only settings retain their native contracts.
@@ -245,7 +245,8 @@ fails before generated files change, including in dry runs.
 
 Commands must reference an existing canonical file using its repository-relative path, absolute
 path, or the quoted Git-root form shown above. Dynamic path variables and indirect launcher names
-cannot establish registration coverage. Commands and matchers are emitted without rewriting.
+cannot establish registration coverage. Generated registrations retain the configured matcher and
+timeout. Each harness evaluates matchers, including its own tool names and aliases.
 
 A hook folder can contain its entrypoint, imported modules and resources:
 
@@ -262,12 +263,43 @@ relative to `__file__`. Choose any entrypoint filename in `command`; Agent Sync 
 folder without guessing which file to execute.
 Python bytecode caches are excluded from the source tree being mirrored.
 
-Registration is shared; input JSON, tool names, matcher semantics, outputs and lifecycle timing
-are owned by each harness. Write the entrypoint for the events it handles using the
-[Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), and
-[Cursor](https://cursor.com/docs/hooks) contracts. For example, Cursor session hooks apply to local
-IDE sessions, while its cloud agents do not expose that same session lifecycle. Agent Sync does
-not add a runtime wrapper or normalize hook payloads.
+### Shared hook runtime, version 1
+
+Every registered command uses the same runtime contract. Agent Sync embeds an adapter for the
+target harness in the generated command. The adapter requires Python 3.9 or later and a POSIX
+shell. It passes one JSON object on stdin with the canonical `hook_event_name`, `session_id`,
+and `hook_capabilities` (the supported response actions for that invocation). `cwd` and
+`transcript_path` are included when supplied.
+
+| Event | Additional input | Supported response actions |
+|---|---|---|
+| `SessionStart` | `source` where supplied | `additional_context` |
+| `SessionEnd` | `reason` where supplied | None |
+| `UserPromptSubmit` | `prompt` | `block`; `additional_context` in Claude Code and Codex |
+| `PreToolUse` | `tool_name`, `tool_use_id`, `tool_input` | `block`. `additional_context` in Claude Code and Codex. `ask` in Claude Code except for `SubagentHandback`. |
+| `PostToolUse` | Pre-tool fields plus `tool_response` | `additional_context` |
+| `PreCompact` | `trigger` | `user_message` in Codex and Cursor. `block` in Claude Code and Codex. |
+| `SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` where supplied, and `stop_hook_active` | `block` requests that the subagent continue |
+| `Stop` | `stop_hook_active` | `block` requests that the agent continue |
+
+An empty stdout or `{}` leaves the event alone. A `block` or `ask` response uses
+`{"decision":"block","reason":"Finish the pending check."}` (or `"ask"` for approval).
+Other responses use their action as the field name and a string value. Write diagnostics to stderr.
+Hooks should read `hook_capabilities` before using an action specific to one harness. If a
+handler fails or returns an invalid response, the adapter reports the error on stderr.
+For `PreToolUse` and `UserPromptSubmit`, it also blocks the pending action.
+
+Tool payloads keep their native argument and result shapes. Tool argument and result rewriting
+remain native features because their enforcement and approval semantics vary. The adapter uses
+`Bash` as the shell tool name and decodes Cursor's JSON-encoded tool result. Tool coverage, registered
+matcher behavior, and event timing follow the harness. Managed Cursor Cloud agents do not
+emit the editor session start and end events. Cursor's aborted and failed Stop or SubagentStop
+events do not invoke the completed-event hooks. Cursor presents a continuation reason as a
+follow-up message, so write it as a reminder that grants no new authorization.
+
+See the native [Claude Code](https://code.claude.com/docs/en/hooks),
+[Codex](https://learn.chatgpt.com/docs/hooks), and [Cursor](https://cursor.com/docs/hooks) contracts
+for harness-specific hooks and tool details.
 
 Pointing commands to canonical scripts through the Git root keeps them usable from subdirectories
 and with custom source or output directories. Adjust the canonical path when using `agents-dir`.
