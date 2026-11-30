@@ -1,3 +1,4 @@
+from shlex import split
 from shutil import rmtree
 import json
 import tomllib
@@ -38,6 +39,11 @@ class TestSettingsGeneration:
         mirror_harnesses(workspace, dry_run=False)
         target = workspace.root / ".claude/settings.json"
         rendered = json.loads(target.read_text())
+
+        if shared:
+            handler = rendered["hooks"]["SessionStart"][0]["hooks"][0]
+            assert split(handler["command"])[-3:-1] == ["claude", "SessionStart"]
+            handler["command"] = split(handler["command"])[-1]
 
         assert rendered.get("hooks") == (hooks if shared else None)
         assert rendered["model"] == values["model"]

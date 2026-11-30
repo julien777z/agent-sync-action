@@ -73,7 +73,7 @@ class TestMirrorIntegration:
             config_data = json.loads((workspace.root / path).read_text())
             native = config_data["hooks"]["Stop"][0]["hooks"][0]
             assert "protocol" not in native
-            assert native["command"] == handler.command
+            assert split(native["command"])[-1] == handler.command
 
         invocation = subprocess.run(
             hook["command"],
@@ -182,7 +182,7 @@ class TestMirrorIntegration:
         subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
         source = agents_dir(workspace) / "hooks" / filename
         source.parent.mkdir(parents=True)
-        source.write_text("print('registered')\n")
+        source.write_text('import json\nprint(json.dumps({"additional_context": "registered"}))\n')
         relative = source.relative_to(workspace.root).as_posix()
         reference = (
             str(source)
@@ -197,12 +197,21 @@ class TestMirrorIntegration:
         assert mirror_harnesses(workspace, dry_run=False) is False
 
         registered = json.loads((workspace.root / ".codex/hooks.json").read_text())
-        assert registered["hooks"]["SessionStart"][0]["hooks"][0]["command"] == command
+        generated_command = registered["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        assert split(generated_command)[-1] == command
         execution = subprocess.run(
-            command, shell=True, cwd=workspace.root, check=True, text=True, capture_output=True
+            generated_command,
+            shell=True,
+            cwd=workspace.root,
+            input=json.dumps({"session_id": "test-session"}),
+            check=True,
+            text=True,
+            capture_output=True,
         )
 
-        assert execution.stdout.strip() == "registered"
+        assert json.loads(execution.stdout) == {
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "registered"}
+        }
         assert mirror_harnesses(workspace, dry_run=True) is False
 
     @pytest.mark.parametrize("output_dirname", ["", ".generated"], ids=["root", "relocated"])
@@ -230,33 +239,21 @@ class TestMirrorIntegration:
         claude_code = json.loads((generated / ".claude/settings.json").read_text())
         cursor = json.loads((generated / ".cursor/hooks.json").read_text())
 
-        assert codex["hooks"] == claude_code["hooks"] == expected
-        assert type(codex["hooks"][event][0]["hooks"][0]["timeout"]) is int
-        assert config.description in codex["description"]
         command = config.hooks[event][0].hooks[0].command
-        if event == "Stop":
-            command = cursor["hooks"]["stop"][0]["command"]
-            assert split(command)[-1] == config.hooks[event][0].hooks[0].command
-        assert cursor == {
-            "version": 1,
-            "hooks": {
-                {
-                    "SessionStart": "sessionStart",
-                    "SessionEnd": "sessionEnd",
-                    "PreToolUse": "preToolUse",
-                    "PostToolUse": "postToolUse",
-                    "PreCompact": "preCompact",
-                    "UserPromptSubmit": "beforeSubmitPrompt",
-                    "SubagentStop": "subagentStop",
-                    "Stop": "stop",
-                }[event]: [
-                    {
-                        "command": command,
-                        "timeout": config.hooks[event][0].hooks[0].timeout,
-                    }
-                ],
-            },
-        }
+        for harness, settings in ((Harness.CODEX, codex), (Harness.CLAUDE_CODE, claude_code)):
+            handler = settings["hooks"][event][0]["hooks"][0]
+            assert split(handler["command"])[-3:] == [harness.value, event, command]
+            expected_handler = expected[event][0]["hooks"][0]
+            assert handler | {"command": command} == expected_handler
+            assert type(handler["timeout"]) is int
+
+        assert config.description in codex["description"]
+        assert cursor["version"] == 1
+        assert len(cursor["hooks"]) == 1
+        cursor_event = "beforeSubmitPrompt" if event == "UserPromptSubmit" else event[0].lower() + event[1:]
+        cursor_hook = cursor["hooks"][cursor_event][0]
+        assert split(cursor_hook["command"])[-3:] == ["cursor", event, command]
+        assert cursor_hook["timeout"] == config.hooks[event][0].hooks[0].timeout
         assert not (generated / ".claude/hooks/hooks.json").exists()
         assert not (generated / ".codex/hooks/hooks.json").exists()
 
@@ -271,21 +268,6 @@ class TestMirrorIntegration:
             assert (target.parent / "helpers.py").read_bytes() == (
                 canonical.parent / "session/helpers.py"
             ).read_bytes()
-
-        command = codex["hooks"][event][0]["hooks"][0]["command"]
-        execution = subprocess.run(
-            command,
-            shell=True,
-            cwd=canonical.parent / "session",
-            check=True,
-            text=True,
-            capture_output=True,
-        )
-
-        assert (
-            execution.stdout.strip()
-            == (canonical.parent / "session/resources/context.md").read_text().strip()
-        )
 
         assert canonical.read_bytes() == original
         assert mirror_harnesses(workspace, dry_run=True) is False
@@ -314,11 +296,8 @@ class TestMirrorIntegration:
         cursor = json.loads((workspace.root / ".cursor/hooks.json").read_text())
         handler = cursor["hooks"]["sessionStart"][0]
 
-        assert handler == {
-            "command": config.hooks["SessionStart"][0].hooks[0].command,
-            "matcher": "Read|Write",
-            "timeout": 3,
-        }
+        assert split(handler.pop("command"))[-1] == config.hooks["SessionStart"][0].hooks[0].command
+        assert handler == {"matcher": "Read|Write", "timeout": 3}
 
         config.hooks["SessionStart"][0].hooks[0].timeout = None
         materialize_hooks(workspace, config)

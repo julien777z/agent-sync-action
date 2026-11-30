@@ -1,0 +1,246 @@
+import json
+import subprocess
+from shlex import join
+
+import pytest
+
+from agent_sync.generation.artifact import hook_command
+from agent_sync.models.hooks import HookEvent
+from agent_sync.models.output import Harness
+from agent_sync.models.settings import Workspace
+from agent_sync.reconciliation import mirror_harnesses
+from agent_sync.workspace import agents_dir
+from tests.factories import HooksConfigFactory, materialize_hooks
+
+
+@pytest.mark.parametrize(
+    ("event", "cursor_event", "common", "cursor", "response", "native_output", "cursor_output"),
+    [
+        (
+            "SessionStart",
+            "sessionStart",
+            {},
+            {},
+            {"additional_context": "Workspace context."},
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": "Workspace context.",
+                }
+            },
+            {"additional_context": "Workspace context."},
+        ),
+        ("SessionEnd", "sessionEnd", {"reason": "other"}, {}, {}, {}, {}),
+        (
+            "UserPromptSubmit",
+            "beforeSubmitPrompt",
+            {"prompt": "Run checks."},
+            {},
+            {"decision": "block", "reason": "Pending approval."},
+            {"decision": "block", "reason": "Pending approval."},
+            {"continue": False, "user_message": "Pending approval."},
+        ),
+        (
+            "PreToolUse",
+            "preToolUse",
+            {"tool_name": "Bash", "tool_input": {"command": "make"}},
+            {"tool_name": "Shell"},
+            {"decision": "block", "reason": "Pending approval."},
+            {"decision": "block", "reason": "Pending approval."},
+            {"permission": "deny", "user_message": "Pending approval.", "agent_message": "Pending approval."},
+        ),
+        (
+            "PostToolUse",
+            "postToolUse",
+            {"tool_name": "Bash", "tool_response": {"exitCode": 0}},
+            {"tool_name": "Shell", "tool_output": '{"exitCode":0}'},
+            {"additional_context": "The check passed."},
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": "The check passed.",
+                }
+            },
+            {"additional_context": "The check passed."},
+        ),
+        (
+            "PreCompact",
+            "preCompact",
+            {"trigger": "auto"},
+            {},
+            {},
+            {},
+            {},
+        ),
+        (
+            "SubagentStop",
+            "subagentStop",
+            {"agent_type": "explore", "stop_hook_active": True},
+            {"subagent_type": "explore", "status": "completed", "loop_count": 1},
+            {"decision": "block", "reason": "Complete the check."},
+            {"decision": "block", "reason": "Complete the check."},
+            {"followup_message": "Complete the check."},
+        ),
+        (
+            "Stop",
+            "stop",
+            {"stop_hook_active": True},
+            {"status": "completed", "loop_count": 1},
+            {"decision": "block", "reason": "Complete the check."},
+            {"decision": "block", "reason": "Complete the check."},
+            {"followup_message": "Complete the check."},
+        ),
+    ],
+)
+def test_generated_commands_run_the_shared_hook_contract(
+    workspace: Workspace,
+    event: HookEvent,
+    cursor_event: str,
+    common: dict[str, object],
+    cursor: dict[str, object],
+    response: dict[str, object],
+    native_output: dict[str, object],
+    cursor_output: dict[str, object],
+) -> None:
+    """One canonical handler runs unchanged under each generated configuration."""
+
+    subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
+    config = HooksConfigFactory.build()
+    config.hooks = {event: config.hooks["SessionStart"]}
+    materialize_hooks(workspace, config)
+    (agents_dir(workspace) / "hooks/session/start.py").write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "event = json.load(sys.stdin)\n"
+        "Path('observed.json').write_text(json.dumps(event))\n"
+        f"print({json.dumps(json.dumps(response))})\n"
+    )
+    mirror_harnesses(workspace, dry_run=False)
+
+    for harness, relative in (
+        ("claude", ".claude/settings.json"),
+        ("codex", ".codex/hooks.json"),
+        ("cursor", ".cursor/hooks.json"),
+    ):
+        registration = json.loads((workspace.root / relative).read_text())
+        if harness == "cursor":
+            command = registration["hooks"][cursor_event][0]["command"]
+            payload = common | cursor | {"conversation_id": "test-session", "session_id": "decoy"}
+            expected = cursor_output
+        else:
+            command = registration["hooks"][event][0]["hooks"][0]["command"]
+            payload = common | {"session_id": "test-session"}
+            expected = native_output
+            if event == "PreToolUse":
+                expected = {
+                    "hookSpecificOutput": {
+                        "hookEventName": event,
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": "Pending approval.",
+                    }
+                }
+
+        result = subprocess.run(
+            command,
+            shell=True,
+            cwd=workspace.root,
+            input=json.dumps(payload),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert json.loads(result.stdout or "{}") == expected
+        observed = json.loads((workspace.root / "observed.json").read_text())
+        assert observed.pop("hook_event_name") == event
+        assert observed.pop("session_id") == "test-session"
+        actions = observed.pop("hook_capabilities")
+        for action in response:
+            if action not in {"decision", "reason"}:
+                assert action in actions
+        if "decision" in response:
+            assert response["decision"] in actions
+        assert observed == common
+
+
+@pytest.mark.parametrize(
+    ("harness", "tool", "response", "expected"),
+    [
+        (
+            Harness.CLAUDE_CODE,
+            "DesignSync",
+            '{"decision":"ask","reason":"Approve the change."}',
+            {"permissionDecision": "ask", "permissionDecisionReason": "Approve the change."},
+        ),
+        (
+            Harness.CLAUDE_CODE,
+            "SubagentHandback",
+            '{"decision":"ask","reason":"Approve the handback."}',
+            {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "The configured PreToolUse hook could not run.",
+            },
+        ),
+        (
+            Harness.CODEX,
+            "Bash",
+            '{"decision":"ask","reason":"Approve the change."}',
+            {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "The configured PreToolUse hook could not run.",
+            },
+        ),
+        (
+            Harness.CURSOR,
+            "MCP:write",
+            '{"updated_input":{"value":"new"}}',
+            {
+                "permission": "deny",
+                "agent_message": "The configured PreToolUse hook could not run.",
+                "user_message": "The configured PreToolUse hook could not run.",
+            },
+        ),
+    ],
+)
+def test_unsupported_approval_actions_block_the_pending_tool(
+    harness: Harness, tool: str, response: str, expected: dict[str, str]
+) -> None:
+    """An unsupported approval or rewrite never gives the original tool permission to run."""
+
+    command = hook_command(harness, "PreToolUse", join(["printf", "%s", response]))
+    result = subprocess.run(
+        command,
+        shell=True,
+        input=json.dumps({"session_id": "test", "conversation_id": "test", "tool_name": tool}),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    native = json.loads(result.stdout)
+    if harness is Harness.CURSOR:
+        assert native == expected
+    else:
+        assert native == {"hookSpecificOutput": {"hookEventName": "PreToolUse", **expected}}
+
+
+@pytest.mark.parametrize(
+    ("harness", "expected"),
+    [
+        (Harness.CLAUDE_CODE, {"decision": "block", "reason": "Save context."}),
+        (Harness.CODEX, {"continue": False, "stopReason": "Save context."}),
+    ],
+)
+def test_pre_compact_block_uses_the_native_decision(harness: Harness, expected: dict[str, object]) -> None:
+    """A shared compaction block uses each native compaction control."""
+
+    command = hook_command(
+        harness, "PreCompact", """printf '%s' '{"decision":"block","reason":"Save context."}'"""
+    )
+    result = subprocess.run(
+        command,
+        shell=True,
+        input='{"session_id":"test","trigger":"auto"}',
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(result.stdout) == expected
