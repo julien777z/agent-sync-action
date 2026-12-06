@@ -39,6 +39,7 @@ class HooksConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     description: str | None = None
+    approved: bool = False
     hooks: dict[HookEvent, list[HookMatcher]]
 
     @model_validator(mode="after")

@@ -277,8 +277,25 @@ not add a runtime wrapper or normalize hook payloads.
 
 Pointing commands to canonical scripts through the Git root keeps them usable from subdirectories
 and with custom source or output directories. Adjust the canonical path when using `agents-dir`.
-Relocated outputs must be installed where the harness discovers them. Codex project hooks require
-a trusted project and review of the hook definition; Agent Sync leaves native trust review to Codex.
+Relocated outputs must be installed where the harness discovers them.
+
+Some harnesses run project hooks only after the user approves them; today that is Codex, which also
+requires the project to be trusted. Agent Sync leaves that review to the harness unless the owner of
+`.agents/` approves the registered hooks by setting `approved` in `hooks.json`:
+
+```json
+{
+  "approved": true,
+  "hooks": { "SessionStart": [] }
+}
+```
+
+Each `mirror-harnesses` run that writes, rather than a dry run, then records that approval through
+each harness's own approval mechanism, for the user running it. In Codex, Agent Sync uses the
+installed `codex` app server to trust the repository root as a project and approve every hook in the
+generated `.codex/hooks.json`, and fails when Codex does not end up loading and trusting each of
+them. Where a harness is not installed, its approval is skipped. `approved` defaults to `false` and
+is never written to a generated registration.
 
 ## External Skills
 

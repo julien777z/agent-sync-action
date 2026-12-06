@@ -1,7 +1,8 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 import pytest
 from polyfactory.factories.pydantic_factory import ModelFactory
@@ -25,6 +26,81 @@ ROOT_LEVEL_SKILL: ExternalSkill = ExternalSkill(
     skill="upstream-skill",
     update_on_sync=True,
 )
+
+
+FAKE_CODEX: Final[str] = """#!{interpreter}
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+home = Path(os.environ["CODEX_HOME"])
+
+if not home.is_dir():
+    sys.exit(f"CODEX_HOME points to {{home}}, but that path does not exist")
+
+behavior = os.environ.get("FAKE_CODEX_BEHAVIOR", "complete")
+state_path = home / "config.json"
+state = json.loads(state_path.read_text()) if state_path.exists() else {{"projects": {{}}, "hooks": {{"state": {{}}}}}}
+
+
+def listed_hooks(cwd):
+    registration = Path(cwd) / ".codex/hooks.json"
+
+    if state["projects"].get(cwd, {{}}).get("trust_level") != "trusted" or not registration.exists():
+        return []
+
+    hooks = []
+
+    for event, groups in json.loads(registration.read_text())["hooks"].items():
+        for group_index, group in enumerate(groups):
+            for handler_index, handler in enumerate(group["hooks"]):
+                key = f"{{registration}}:{{event}}:{{group_index}}:{{handler_index}}"
+                current_hash = "sha256:" + hashlib.sha256(json.dumps([event, handler]).encode()).hexdigest()
+                trusted = state["hooks"]["state"].get(key, {{}}).get("trusted_hash") == current_hash
+                hooks.append(
+                    {{
+                        "key": key,
+                        "eventName": event,
+                        "sourcePath": str(registration),
+                        "currentHash": current_hash,
+                        "trustStatus": "trusted" if trusted else "untrusted",
+                    }}
+                )
+
+    return hooks
+
+
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({{"method": "configWarning", "params": {{}}}}), flush=True)
+
+    if behavior == "unresponsive":
+        time.sleep(60)
+
+    if request["method"] == "hooks/list":
+        result = {{"data": [{{"cwd": cwd, "hooks": listed_hooks(cwd)}} for cwd in request["params"]["cwds"]]}}
+    elif request["method"] == "config/batchWrite":
+        for edit in request["params"]["edits"]:
+            if edit["keyPath"] == "hooks.state" and behavior == "forgets-approval":
+                continue
+
+            target = state
+
+            for part in edit["keyPath"].split("."):
+                target = target.setdefault(part, {{}})
+
+            target.update(edit["value"])
+
+        state_path.write_text(json.dumps(state))
+        result = {{"status": "ok"}}
+    else:
+        result = {{}}
+
+    print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
+"""
 
 
 def load_context(workspace: Workspace) -> GenerationContext:
@@ -271,6 +347,29 @@ def run_cli(arguments: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         check=False,
     )
+
+
+def list_codex_hook_trust(root: Path) -> dict[str, str]:
+    """Ask the Codex app server on PATH how it trusts each hook it loads for a root."""
+
+    requests = [
+        {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "test", "version": "1"}}},
+        {"id": 2, "method": "hooks/list", "params": {"cwds": [str(root)]}},
+    ]
+    completed = subprocess.run(
+        ["codex", "app-server"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    listing = next(
+        message["result"]
+        for message in map(json.loads, completed.stdout.splitlines())
+        if message.get("id") == 2
+    )
+
+    return {hook["key"]: hook["trustStatus"] for entry in listing["data"] for hook in entry["hooks"]}
 
 
 def materialize_tree(base: Path, files: dict[str, str]) -> None:

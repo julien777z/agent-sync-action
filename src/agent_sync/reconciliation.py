@@ -11,6 +11,7 @@ from agent_sync.generation.registry import (
     generate_manifest,
     owned_harness_directories,
 )
+from agent_sync.hook_approval.registry import approve_hooks
 from agent_sync.models.output import (
     Change,
     GeneratedFile,
@@ -60,21 +61,21 @@ def mirror_harnesses(workspace: Workspace, dry_run: bool) -> bool:
 
     if plan.is_clean:
         logger.info("No differences found.")
-
-        return False
-
-    if dry_run:
+    elif dry_run:
         report_plan(plan)
 
         return True
+    else:
+        apply_plan(workspace, plan)
 
-    apply_plan(workspace, plan)
+        logger.info(
+            "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
+            len(plan.changes),
+            len(plan.stale_paths),
+        )
 
-    logger.info(
-        "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
-        len(plan.changes),
-        len(plan.stale_paths),
-    )
+    if not dry_run:
+        approve_hooks(workspace)
 
     return False
 

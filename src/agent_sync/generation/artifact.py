@@ -116,7 +116,7 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
     if harness is not Harness.CODEX:
         return outputs
 
-    values = context.hook_config.model_dump(by_alias=True, exclude_none=True)
+    values = context.hook_config.model_dump(by_alias=True, exclude_none=True, exclude={"approved"})
     description = context.hook_config.description
     values["description"] = "\n\n".join(part for part in (GENERATED_FILE_NOTICE, description) if part)
 
