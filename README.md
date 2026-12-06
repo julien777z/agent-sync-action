@@ -119,6 +119,9 @@ When a skill name is found more than once and at least one copy sits inside a li
 every copy of that name is left out with a warning naming each path, and the remaining skills still
 mirror. A name defined twice outside linked folders is still an error.
 
+A linked grouping folder, or any folder inside one, that holds no skill is skipped with a warning;
+a grouping folder outside linked folders that holds no skill is still an error.
+
 ## Inputs
 
 | Input | Default | Purpose |

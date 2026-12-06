@@ -1,6 +1,9 @@
+import logging
 from pathlib import Path
 
 from agent_sync.utils import AgentSyncError
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def child_directories(root: Path) -> list[Path]:
@@ -12,10 +15,10 @@ def child_directories(root: Path) -> list[Path]:
 def discover_skill_directories(root: Path) -> list[Path]:
     """Return every skill directory under a root, descending through grouping folders and linked trees."""
 
-    return search_skill_directories(root, (root.resolve(),))
+    return search_skill_directories(root, (root.resolve(),), linked=False)
 
 
-def search_skill_directories(root: Path, searching: tuple[Path, ...]) -> list[Path]:
+def search_skill_directories(root: Path, searching: tuple[Path, ...], linked: bool) -> list[Path]:
     """Return every skill under a grouping folder, given the resolved folders enclosing it."""
 
     directories: list[Path] = []
@@ -35,9 +38,16 @@ def search_skill_directories(root: Path, searching: tuple[Path, ...]) -> list[Pa
                 f"Skill folder link {path} resolves to {resolved}, which encloses a folder already being searched"
             )
 
-        nested = search_skill_directories(path, (*searching, resolved))
+        nested_linked = linked or path.is_symlink()
+        nested = search_skill_directories(path, (*searching, resolved), nested_linked)
 
         if not nested:
+            # Another tree's empty folder must not stop this tree's skills from mirroring.
+            if nested_linked:
+                logger.warning("Skipping %s: a linked grouping folder holding no skill", path)
+
+                continue
+
             raise AgentSyncError(f"Missing SKILL.md in {path}")
 
         directories.extend(nested)
