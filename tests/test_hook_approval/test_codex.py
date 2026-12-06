@@ -25,6 +25,7 @@ class TestCodexHookApproval:
         config.hooks["SessionStart"][0].hooks.append(
             CommandHook(type="command", command=f"{handler.command} --resume", timeout=handler.timeout)
         )
+
         materialize_hooks(workspace, config)
 
         assert mirror_harnesses(workspace, dry_run=False) is False
@@ -72,6 +73,7 @@ class TestCodexHookApproval:
 
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))
         monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+
         materialize_hooks(workspace, HooksConfigFactory.build(approved=True))
 
         assert mirror_harnesses(workspace, dry_run=False) is False
@@ -100,6 +102,7 @@ class TestCodexHookApproval:
 
         monkeypatch.setenv("FAKE_CODEX_BEHAVIOR", behavior)
         monkeypatch.setattr(codex, "APP_SERVER_DEADLINE_SECONDS", 1.0)
+
         workspace = Workspace(root=workspace.root, output_dirname=output_dirname)
         materialize_hooks(workspace, HooksConfigFactory.build(approved=True))
 

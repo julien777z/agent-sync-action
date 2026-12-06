@@ -818,7 +818,9 @@ class TestExternalSkillBoundaries:
                 metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
             ),
         )
+
         original = source.read_text()
+
         skills_dir.mkdir(parents=True)
         (skills_dir / "member").symlink_to(linked_tree, target_is_directory=True)
         skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "member"})

@@ -37,9 +37,11 @@ class TestSkillTree:
 
         linked_tree = tmp_path / "member" / "skills"
         (linked_tree / empty).mkdir(parents=True, exist_ok=True)
+
         skills_dir = tmp_path / "skills"
         (skills_dir / "wanted").mkdir(parents=True)
         (skills_dir / "wanted" / "SKILL.md").write_text("---\nname: wanted\n---\n")
+
         (skills_dir / "member").symlink_to(linked_tree, target_is_directory=True)
 
         assert discover_skill_directories(skills_dir) == [skills_dir / "wanted"]
@@ -54,17 +56,19 @@ class TestSkillTree:
         skills_dir = tmp_path / "skills"
         (skills_dir / "group" / "wanted").mkdir(parents=True)
         (skills_dir / "group" / "wanted" / "SKILL.md").write_text("---\nname: wanted\n---\n")
+
         (skills_dir / "group" / "loop").symlink_to(tmp_path / target, target_is_directory=True)
 
         with pytest.raises(AgentSyncError, match="encloses a folder already being searched"):
             discover_skill_directories(skills_dir)
 
-    def test_a_linked_grouping_folder_is_searched_for_discovery_only(self, tmp_path: Path) -> None:
+    def test_linked_group_is_searched_for_discovery_only(self, tmp_path: Path) -> None:
         """Test that skills in a linked tree are discovered through the link but never located for installs."""
 
         linked_tree = tmp_path / "member" / "skills"
         (linked_tree / "review" / "wanted").mkdir(parents=True)
         (linked_tree / "review" / "wanted" / "SKILL.md").write_text("---\nname: wanted\n---\n")
+
         skills_dir = tmp_path / "skills"
         skills_dir.mkdir()
         (skills_dir / "member").symlink_to(linked_tree, target_is_directory=True)

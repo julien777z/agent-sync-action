@@ -56,7 +56,7 @@ class TestSkillGeneration:
             workspace.root / ".codex/skills/sample-skill": source.parent,
         }
 
-    def test_a_skill_in_a_linked_grouping_folder_mirrors_through_the_link(
+    def test_linked_group_skill_mirrors_through_link(
         self,
         workspace: Workspace,
     ) -> None:
@@ -65,6 +65,7 @@ class TestSkillGeneration:
         front_matter = SkillFrontMatterFactory.build()
         linked_tree = workspace.root / "member" / "skills"
         materialize_skill(linked_tree / "review" / front_matter.name / "SKILL.md", front_matter)
+
         (agents_dir(workspace) / "skills").mkdir()
         (agents_dir(workspace) / "skills" / "member").symlink_to(linked_tree, target_is_directory=True)
 
@@ -97,7 +98,7 @@ class TestSkillGeneration:
     @pytest.mark.parametrize(
         "second_copy", ["member-b/skills", ".agents/skills/local"], ids=["linked", "local"]
     )
-    def test_a_name_shared_with_a_linked_tree_is_skipped(
+    def test_name_shared_through_link_is_skipped(
         self,
         workspace: Workspace,
         caplog: pytest.LogCaptureFixture,
@@ -113,6 +114,7 @@ class TestSkillGeneration:
         materialize_skill(linked_copy, shared)
         materialize_skill(second, shared)
         materialize_skill(workspace.root / "member-a" / "skills" / other.name / "SKILL.md", other)
+
         skills_dir.mkdir(exist_ok=True)
 
         for tree in {linked_copy.parent.parent, second.parent.parent} - {skills_dir / "local"}:

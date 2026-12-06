@@ -359,6 +359,7 @@ def list_codex_hook_trust(root: Path) -> dict[str, str]:
         {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "test", "version": "1"}}},
         {"id": 2, "method": "hooks/list", "params": {"cwds": [str(root)]}},
     ]
+
     completed = subprocess.run(
         ["codex", "app-server"],
         input="".join(json.dumps(request) + "\n" for request in requests),
@@ -366,6 +367,7 @@ def list_codex_hook_trust(root: Path) -> dict[str, str]:
         text=True,
         check=True,
     )
+
     listing = next(
         message["result"]
         for message in map(json.loads, completed.stdout.splitlines())

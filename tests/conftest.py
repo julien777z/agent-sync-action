@@ -91,6 +91,7 @@ def fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     executable = bin_dir / "codex"
     executable.write_text(FAKE_CODEX.format(interpreter=sys.executable))
     executable.chmod(0o755)
+
     codex_home = tmp_path / "codex-home"
 
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")

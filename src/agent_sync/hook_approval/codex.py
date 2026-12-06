@@ -40,6 +40,7 @@ class CodexAppServer:
             text=True,
             encoding="utf-8",
         )
+
         self.expired = threading.Event()
         self.deadline = threading.Timer(APP_SERVER_DEADLINE_SECONDS, self.expire)
         self.next_id = 0
@@ -83,6 +84,7 @@ class CodexAppServer:
             self.process.stdin.write(
                 json.dumps({"id": request_id, "method": method, "params": params}) + "\n"
             )
+
             self.process.stdin.flush()
         except OSError as exc:
             raise self.failure(f"closed its input before {method}: {exc}") from exc
