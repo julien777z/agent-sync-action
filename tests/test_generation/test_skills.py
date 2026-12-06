@@ -94,6 +94,34 @@ class TestSkillGeneration:
         with pytest.raises(AgentSyncError, match="defined twice"):
             load_context(workspace)
 
+    @pytest.mark.parametrize(
+        "second_copy", ["member-b/skills", ".agents/skills/local"], ids=["linked", "local"]
+    )
+    def test_a_name_shared_with_a_linked_tree_is_skipped(
+        self,
+        workspace: Workspace,
+        caplog: pytest.LogCaptureFixture,
+        second_copy: str,
+    ) -> None:
+        """Test that every copy of a name a linked tree shares is left out while other skills mirror."""
+
+        shared = SkillFrontMatterFactory.build()
+        other = SkillFrontMatterFactory.build(name="other-skill")
+        skills_dir = agents_dir(workspace) / "skills"
+        linked_copy = workspace.root / "member-a" / "skills" / shared.name / "SKILL.md"
+        second = workspace.root / second_copy / shared.name / "SKILL.md"
+        materialize_skill(linked_copy, shared)
+        materialize_skill(second, shared)
+        materialize_skill(workspace.root / "member-a" / "skills" / other.name / "SKILL.md", other)
+        skills_dir.mkdir(exist_ok=True)
+
+        for tree in {linked_copy.parent.parent, second.parent.parent} - {skills_dir / "local"}:
+            (skills_dir / tree.parent.name).symlink_to(tree, target_is_directory=True)
+
+        assert [source.slug for source in load_context(workspace).skills] == [other.name]
+        assert f"Skipping skill {shared.name!r}" in caplog.text
+        assert str(skills_dir / "member-a" / shared.name) in caplog.text
+
     def test_a_folder_holding_no_skill_is_rejected(
         self,
         workspace: Workspace,

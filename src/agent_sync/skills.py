@@ -45,6 +45,12 @@ def search_skill_directories(root: Path, searching: tuple[Path, ...]) -> list[Pa
     return directories
 
 
+def reached_through_link(root: Path, directory: Path) -> bool:
+    """Report whether a skill directory under a root sits inside a linked grouping folder."""
+
+    return any(folder.is_symlink() for folder in directory.parents if root in folder.parents)
+
+
 def locate_skill_by_name(skills_dir: Path, name: str) -> Path | None:
     """Return where a skill already lives under a skills directory, at any depth, outside linked trees."""
 

@@ -115,6 +115,10 @@ local one, and harness links reach it through `.agents/skills/shared/`. A link t
 folder already being searched, or to one enclosing it, is rejected. External skills are never
 installed into, moved within or removed from a linked tree.
 
+When a skill name is found more than once and at least one copy sits inside a linked grouping folder,
+every copy of that name is left out with a warning naming each path, and the remaining skills still
+mirror. A name defined twice outside linked folders is still an error.
+
 ## Inputs
 
 | Input | Default | Purpose |

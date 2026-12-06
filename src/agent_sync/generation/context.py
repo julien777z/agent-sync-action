@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from shlex import shlex
 
@@ -18,9 +19,11 @@ from agent_sync.models.generation import (
 )
 from agent_sync.models.settings import SourceConfig, Workspace
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.skills import discover_skill_directories
+from agent_sync.skills import discover_skill_directories, reached_through_link
 from agent_sync.utils import AgentSyncError, load_json_model, validate_slug
 from agent_sync.workspace import agents_dir, read_optional_text
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def load_generation_context(
@@ -67,23 +70,33 @@ def load_skills(workspace: Workspace) -> list[SkillSource]:
         return []
 
     sources: list[SkillSource] = []
-    slugs: dict[str, Path] = {}
+    directories_by_slug: dict[str, list[Path]] = {}
 
     for directory in discover_skill_directories(skills_dir):
+        directories_by_slug.setdefault(validate_slug(directory.name, directory), []).append(directory)
+
+    for slug, directories in directories_by_slug.items():
+        if len(directories) > 1:
+            listed = ", ".join(str(directory) for directory in directories)
+
+            # One linked tree gaining a name another tree has must not stop every other skill mirroring.
+            if any(reached_through_link(skills_dir, directory) for directory in directories):
+                logger.warning(
+                    "Skipping skill %r, defined more than once through linked folders: %s", slug, listed
+                )
+
+                continue
+
+            raise AgentSyncError(
+                f"Skill {slug!r} is defined twice, in {listed}; a grouping folder does not namespace a skill"
+            )
+
+        directory = directories[0]
         forbidden_metadata = directory / "agents/openai.yaml"
 
         if forbidden_metadata.exists() or forbidden_metadata.is_symlink():
             raise AgentSyncError(f"Repository skills cannot contain {forbidden_metadata}")
 
-        slug = validate_slug(directory.name, directory)
-
-        if slug in slugs:
-            raise AgentSyncError(
-                f"Skill {slug!r} is defined twice, in {slugs[slug]} and {directory}; "
-                "a grouping folder does not namespace a skill"
-            )
-
-        slugs[slug] = directory
         path = directory / "SKILL.md"
         content = path.read_text(encoding="utf-8")
         front_matter, _ = parse_markdown(content, SkillFrontMatter, str(path))
