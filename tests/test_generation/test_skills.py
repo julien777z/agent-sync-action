@@ -1,9 +1,12 @@
+import os
+
 import pytest
 
 from agent_sync.utils import AgentSyncError
 from agent_sync.generation.artifact import generate_skills
 from agent_sync.models.output import GeneratedLink, Harness
 from agent_sync.models.settings import Workspace
+from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.workspace import agents_dir
 from tests.factories import SkillFrontMatterFactory, load_context, materialize_skill
 
@@ -52,6 +55,30 @@ class TestSkillGeneration:
             workspace.root / ".cursor/skills/sample-skill": source.parent,
             workspace.root / ".codex/skills/sample-skill": source.parent,
         }
+
+    def test_a_skill_in_a_linked_grouping_folder_mirrors_through_the_link(
+        self,
+        workspace: Workspace,
+    ) -> None:
+        """Test that harness links reach a linked tree's skill through the canonical skills path."""
+
+        front_matter = SkillFrontMatterFactory.build()
+        linked_tree = workspace.root / "member" / "skills"
+        materialize_skill(linked_tree / "review" / front_matter.name / "SKILL.md", front_matter)
+        (agents_dir(workspace) / "skills").mkdir()
+        (agents_dir(workspace) / "skills" / "member").symlink_to(linked_tree, target_is_directory=True)
+
+        assert mirror_harnesses(workspace, dry_run=False) is False
+
+        for harness in Harness:
+            link = harness.root(workspace.root) / "skills" / front_matter.name
+
+            assert os.readlink(link) == f"../../.agents/skills/member/review/{front_matter.name}"
+            assert (link / "SKILL.md").read_text() == (
+                linked_tree / "review" / front_matter.name / "SKILL.md"
+            ).read_text()
+
+        assert mirror_harnesses(workspace, dry_run=True) is False
 
     def test_a_grouping_folder_does_not_namespace_a_skill(
         self,

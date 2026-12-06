@@ -10,7 +10,13 @@ def child_directories(root: Path) -> list[Path]:
 
 
 def discover_skill_directories(root: Path) -> list[Path]:
-    """Return every skill directory under a root, descending through grouping folders."""
+    """Return every skill directory under a root, descending through grouping folders and linked trees."""
+
+    return search_skill_directories(root, (root.resolve(),))
+
+
+def search_skill_directories(root: Path, searching: tuple[Path, ...]) -> list[Path]:
+    """Return every skill under a grouping folder, given the resolved folders enclosing it."""
 
     directories: list[Path] = []
 
@@ -20,7 +26,16 @@ def discover_skill_directories(root: Path) -> list[Path]:
 
             continue
 
-        nested = [] if path.is_symlink() else discover_skill_directories(path)
+        resolved = path.resolve()
+
+        if path.is_symlink() and any(
+            resolved == folder or resolved in folder.parents for folder in searching
+        ):
+            raise AgentSyncError(
+                f"Skill folder link {path} resolves to {resolved}, which encloses a folder already being searched"
+            )
+
+        nested = search_skill_directories(path, (*searching, resolved))
 
         if not nested:
             raise AgentSyncError(f"Missing SKILL.md in {path}")
@@ -31,7 +46,7 @@ def discover_skill_directories(root: Path) -> list[Path]:
 
 
 def locate_skill_by_name(skills_dir: Path, name: str) -> Path | None:
-    """Return where a skill already lives under a skills directory, at any depth."""
+    """Return where a skill already lives under a skills directory, at any depth, outside linked trees."""
 
     if not skills_dir.is_dir():
         return None
@@ -43,6 +58,7 @@ def locate_skill_by_name(skills_dir: Path, name: str) -> Path | None:
 
             continue
 
+        # A linked grouping folder belongs to another tree, which an external-skill install never writes into.
         if path.is_symlink():
             continue
 

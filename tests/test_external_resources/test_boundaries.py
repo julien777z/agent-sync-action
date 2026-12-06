@@ -800,6 +800,35 @@ class TestExternalSkillBoundaries:
         assert link.is_symlink()
         assert source.exists()
 
+    def test_a_linked_grouping_folder_is_never_written_into(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        workspace: Workspace,
+    ) -> None:
+        """Test that a managed skill in another tree, linked as a grouping folder, stays untouched."""
+
+        stub_skill_upstream(monkeypatch)
+        skills_dir = agents_dir(workspace) / "skills"
+        linked_tree = workspace.root / "member" / "skills"
+        source = linked_tree / ROOT_LEVEL_SKILL.local_name / "SKILL.md"
+        materialize_skill(
+            source,
+            SkillFrontMatterFactory.build(
+                name=ROOT_LEVEL_SKILL.local_name,
+                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+            ),
+        )
+        original = source.read_text()
+        skills_dir.mkdir(parents=True)
+        (skills_dir / "member").symlink_to(linked_tree, target_is_directory=True)
+        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "member"})
+
+        with pytest.raises(RuntimeError, match="destination already exists"):
+            update_external_skill(workspace, skill, skills_dir, dry_run=False, config=ActionConfig())
+
+        assert source.read_text() == original
+        assert sorted(path.name for path in linked_tree.iterdir()) == [ROOT_LEVEL_SKILL.local_name]
+
     @pytest.mark.parametrize(
         ("current", "category", "expected"),
         [
