@@ -18,7 +18,7 @@ class TestCodexHookApproval:
     def test_approval_trusts_the_root_and_every_generated_hook(
         self, workspace: Workspace, fake_codex: Path
     ) -> None:
-        """Test that approval follows the registration, including on a run that writes no output."""
+        """Test that approval follows the registration, writing to Codex only when something lacks approval."""
 
         config = HooksConfigFactory.build()
         handler = config.hooks["SessionStart"][0].hooks[0]
@@ -36,15 +36,20 @@ class TestCodexHookApproval:
         assert mirror_harnesses(workspace, dry_run=False) is False
         assert "approved" not in json.loads((workspace.root / ".codex/hooks.json").read_text())
 
-        trust = list_codex_hook_trust(workspace.root.resolve())
+        writes = fake_codex / "writes.log"
 
-        assert list(trust.values()) == ["trusted", "trusted"]
+        assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted", "trusted"]
+        assert writes.read_text().splitlines() == ["projects", "hooks.state"]
+
+        assert mirror_harnesses(workspace, dry_run=False) is False
+        assert writes.read_text().splitlines() == ["projects", "hooks.state"]
 
         handler.command = f"{handler.command} --verbose"
         materialize_hooks(workspace, config)
 
         assert mirror_harnesses(workspace, dry_run=False) is False
         assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted", "trusted"]
+        assert writes.read_text().splitlines() == ["projects", "hooks.state", "hooks.state"]
 
     @pytest.mark.parametrize(
         ("approved", "dry_run"), [(False, False), (True, True)], ids=["unapproved", "dry-run"]

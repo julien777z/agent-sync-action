@@ -124,20 +124,25 @@ class CodexAppServer:
 
         self.request("config/batchWrite", {"edits": [edit.model_dump()], "reloadUserConfig": True})
 
-    def list_hooks(self, root: Path, registration: Path, expected: int) -> list[ListedHook]:
-        """List the hooks Codex loads for a root from one registration, requiring every registered one."""
+    def list_hooks(self, root: Path, registration: Path) -> list[ListedHook]:
+        """List the hooks Codex loads for a root from one registration."""
 
         try:
             listing = HookListing.model_validate(self.request("hooks/list", {"cwds": [str(root)]}))
         except ValidationError as exc:
             raise self.failure(f"returned an invalid hook listing: {exc}") from exc
 
-        hooks = [
+        return [
             hook
             for entry in listing.data
             for hook in entry.hooks
             if hook.source_path.resolve() == registration
         ]
+
+    def list_every_hook(self, root: Path, registration: Path, expected: int) -> list[ListedHook]:
+        """List the hooks Codex loads for a root from one registration, requiring every registered one."""
+
+        hooks = self.list_hooks(root, registration)
 
         if len(hooks) != expected:
             raise self.failure(
@@ -168,26 +173,32 @@ def approve_codex_hooks(workspace: Workspace, config: HooksConfig) -> None:
     with CodexAppServer(executable, codex_home, root) as server:
         server.request("initialize", {"clientInfo": {"name": "agent-sync", "version": "1"}})
 
-        # Codex loads a folder's project hooks only once the folder is a trusted project.
-        server.write_config(ConfigEdit(keyPath="projects", value={str(root): {"trust_level": "trusted"}}))
+        listed = server.list_hooks(root, registration)
+
+        if len(listed) == expected and all(hook.trust_status == "trusted" for hook in listed):
+            return
+
+        # Codex lists a folder's project hooks only once the folder is a trusted project.
+        if len(listed) != expected:
+            server.write_config(ConfigEdit(keyPath="projects", value={str(root): {"trust_level": "trusted"}}))
 
         untrusted = {
             hook.key: hook.current_hash
-            for hook in server.list_hooks(root, registration, expected)
+            for hook in server.list_every_hook(root, registration, expected)
             if hook.trust_status != "trusted"
         }
 
-        if not untrusted:
-            return
-
-        server.write_config(
-            ConfigEdit(
-                keyPath="hooks.state",
-                value={key: {"trusted_hash": current_hash} for key, current_hash in untrusted.items()},
+        if untrusted:
+            server.write_config(
+                ConfigEdit(
+                    keyPath="hooks.state",
+                    value={key: {"trusted_hash": current_hash} for key, current_hash in untrusted.items()},
+                )
             )
-        )
 
-        if any(hook.trust_status != "trusted" for hook in server.list_hooks(root, registration, expected)):
+        if any(
+            hook.trust_status != "trusted" for hook in server.list_every_hook(root, registration, expected)
+        ):
             raise server.failure(f"did not keep the approval of every hook in {registration}")
 
         logger.info("Approved %d Codex hook(s) from %s.", len(untrusted), registration)

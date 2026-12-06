@@ -292,9 +292,10 @@ requires the project to be trusted. Agent Sync leaves that review to the harness
 
 Each `mirror-harnesses` run that writes, rather than a dry run, then records that approval through
 each harness's own approval mechanism, for the user running it. In Codex, Agent Sync uses the
-installed `codex` app server to trust the repository root as a project and approve every hook in the
-generated `.codex/hooks.json`, and fails when Codex does not end up loading and trusting each of
-them. Where a harness is not installed, its approval is skipped. `approved` defaults to `false` and
+installed `codex` app server to list the hooks Codex loads for the repository root. When every hook
+in the generated `.codex/hooks.json` is already loaded and trusted, nothing is written; otherwise
+Agent Sync trusts the root as a project and approves each unapproved hook at its current definition,
+and fails when Codex does not end up loading and trusting each of them. Where a harness is not installed, its approval is skipped. `approved` defaults to `false` and
 is never written to a generated registration.
 
 ## External Skills

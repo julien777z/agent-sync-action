@@ -83,6 +83,9 @@ for line in sys.stdin:
     if request["method"] == "hooks/list":
         result = {{"data": [{{"cwd": cwd, "hooks": listed_hooks(cwd)}} for cwd in request["params"]["cwds"]]}}
     elif request["method"] == "config/batchWrite":
+        with (home / "writes.log").open("a") as writes:
+            writes.writelines(f"{{edit['keyPath']}}\\n" for edit in request["params"]["edits"])
+
         for edit in request["params"]["edits"]:
             if edit["keyPath"] == "hooks.state" and behavior == "forgets-approval":
                 continue
