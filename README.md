@@ -76,6 +76,7 @@ jobs:
 | `project.md` | Optional project guidance placed after always-on rules in `AGENTS.md`. |
 | `rules/` | Rules placed in `AGENTS.md` when always-on, or mirrored to Claude Code and Cursor when scoped. |
 | `settings/` | Harness settings and default model configuration. |
+| `permissions.json` | Shared shell command prefixes for Claude Code and Codex. |
 | `skills/` | Skill directories mirrored to each harness, grouped in folders when you want them sorted. |
 | `external_resources.json` | Registry of external skills and reference directories that Agent Sync can update. |
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
@@ -344,3 +345,13 @@ Both commands take `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes
 ## Versioning
 
 Use `@v0` for the moving major release or pin an immutable `vX.Y.Z` tag.
+
+
+### Shared Command Permissions
+
+Put command grants in `.agents/permissions.json`. Each entry is a literal
+argument prefix, such as `{"allow": [["npm", "run", "check"], ["npm", "ci"]]}`.
+The mirror writes Claude Code shell rules into `.claude/settings.json` and
+Codex prefix rules into `.codex/rules/agent-sync-permissions.rules`.
+Keep native Claude options such as `deny` and `ask` in its settings source.
+Codex allow rules run matching commands outside its sandbox. Keep grants narrow and enable them only in trusted workspaces.

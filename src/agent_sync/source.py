@@ -2,12 +2,13 @@ from agent_sync.models.output import Harness
 from agent_sync.models.settings import (
     AgentModelOverride,
     CodexSettings,
+    CommandPermissions,
     PlatformSettings,
     SourceConfig,
     Workspace,
 )
 from agent_sync.utils import AgentSyncError, load_json_model, validate_slug
-from agent_sync.workspace import models_dir, settings_dir
+from agent_sync.workspace import agents_dir, models_dir, settings_dir
 
 
 def load_source_config(workspace: Workspace) -> SourceConfig:
@@ -38,7 +39,10 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
             if loaded is not None:
                 overrides[slug] = loaded
 
-    return SourceConfig(settings=settings, model_overrides=overrides)
+    permissions_path = agents_dir(workspace) / "permissions.json"
+    permissions = load_json_model(permissions_path, CommandPermissions)
+
+    return SourceConfig(settings=settings, model_overrides=overrides, permissions=permissions)
 
 
 def resolve_agent_model(

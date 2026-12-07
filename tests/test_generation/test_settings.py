@@ -99,6 +99,19 @@ class TestSettingsGeneration:
             },
         }
 
+    def test_shared_command_permissions_render_native_rules(self, workspace: Workspace) -> None:
+        source = agents_dir(workspace)
+        (source / "permissions.json").write_text('{"allow":[["npm","run","check"]]}')
+
+        mirror_harnesses(workspace, dry_run=False)
+
+        claude = json.loads((workspace.root / ".claude/settings.json").read_text())
+        codex = workspace.root / ".codex/rules/agent-sync-permissions.rules"
+
+        assert claude["permissions"] == {"allow": ["Bash(npm run check:*)"]}
+        assert 'prefix_rule(pattern=["npm", "run", "check"], decision="allow")' in codex.read_text()
+        assert mirror_harnesses(workspace, dry_run=True) is False
+
     def test_codex_capacity_overwrites_existing_toml(
         self,
         workspace: Workspace,

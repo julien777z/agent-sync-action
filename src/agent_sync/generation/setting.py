@@ -1,4 +1,5 @@
 import json
+from typing import cast
 
 from agent_sync.generation.artifact import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
@@ -16,13 +17,33 @@ def generate_claude_code_settings(
 
     settings = context.source_config.settings.get(harness)
 
+    permissions = context.source_config.permissions
+
     if not isinstance(settings, PlatformSettings):
-        if context.hook_config is None:
+        if context.hook_config is None and permissions is None:
             return []
 
         settings = PlatformSettings()
 
     values = settings.model_dump(exclude_none=True, exclude={"$comment"})
+
+    if permissions is not None:
+        native = values.get("permissions", {})
+        if not isinstance(native, dict):
+            raise AgentSyncError("Claude permissions must be an object")
+
+        native = cast(dict[str, object], native)
+        native_allow = native.get("allow", [])
+        if not isinstance(native_allow, list) or not all(
+            isinstance(rule, str) for rule in cast(list[object], native_allow)
+        ):
+            raise AgentSyncError("Claude permission allow rules must be a list of strings")
+
+        shared_allow = [f"Bash({' '.join(prefix)}:*)" for prefix in permissions.allow]
+        values["permissions"] = {
+            **native,
+            "allow": list(dict.fromkeys([*cast(list[str], native_allow), *shared_allow])),
+        }
 
     if "hooks" in (settings.model_extra or {}):
         raise AgentSyncError(
@@ -49,7 +70,11 @@ def generate_claude_code_settings(
             source_path=(
                 agents_dir(context.workspace) / "hooks/hooks.json"
                 if context.hook_config is not None
-                else settings_dir(context.workspace) / f"{harness.value}.json"
+                else (
+                    agents_dir(context.workspace) / "permissions.json"
+                    if permissions is not None
+                    else settings_dir(context.workspace) / f"{harness.value}.json"
+                )
             ),
             harness=harness,
         )
@@ -66,7 +91,7 @@ def generate_codex_settings(
 
     if not isinstance(settings, CodexSettings):
         if not context.instructions:
-            return []
+            return generate_command_permissions(context, harness)
 
         settings = CodexSettings()
 
@@ -85,6 +110,35 @@ def generate_codex_settings(
             content=synchronized.render_toml(GENERATED_FILE_NOTICE),
             artifact=ArtifactKind.SETTING,
             source_path=source_path,
+            harness=harness,
+        ),
+        *generate_command_permissions(context, harness),
+    ]
+
+
+def generate_command_permissions(
+    context: GenerationContext,
+    harness: Harness,
+) -> list[GeneratedOutput]:
+    """Render portable command grants in the native Codex format."""
+
+    permissions = context.source_config.permissions
+    if permissions is None:
+        return []
+
+    content = "\n".join(
+        [
+            f"# {GENERATED_FILE_NOTICE}",
+            *(f'prefix_rule(pattern={json.dumps(prefix)}, decision="allow")' for prefix in permissions.allow),
+        ]
+    )
+
+    return [
+        GeneratedFile(
+            target_path=harness.root(output_root(context.workspace)) / "rules/agent-sync-permissions.rules",
+            content=ensure_trailing_newline(content),
+            artifact=ArtifactKind.SETTING,
+            source_path=agents_dir(context.workspace) / "permissions.json",
             harness=harness,
         ),
     ]

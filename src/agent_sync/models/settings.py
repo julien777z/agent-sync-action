@@ -1,4 +1,5 @@
 import json
+import re
 import tomllib
 from pathlib import Path
 from typing import Self
@@ -75,6 +76,26 @@ class AgentModelOverride(BaseModel):
                 return None
 
 
+class CommandPermissions(BaseModel):
+    """Validate portable shell command prefixes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    allow: list[list[str]]
+
+    @field_validator("allow")
+    @classmethod
+    def validate_prefixes(cls, prefixes: list[list[str]]) -> list[list[str]]:
+        for prefix in prefixes:
+            if len(prefix) < 2 or any(not re.fullmatch(r"[a-zA-Z0-9_.:/-]+", word) for word in prefix):
+                raise ValueError("Use literal command prefixes with at least two tokens")
+
+        if len({tuple(prefix) for prefix in prefixes}) != len(prefixes):
+            raise ValueError("Command prefixes must be unique")
+
+        return prefixes
+
+
 class SourceConfig(BaseModel):
     """Hold all validated source settings and model overrides."""
 
@@ -82,6 +103,7 @@ class SourceConfig(BaseModel):
 
     settings: dict[Harness, PlatformSettings | CodexSettings]
     model_overrides: dict[str, AgentModelOverride]
+    permissions: CommandPermissions | None = None
 
 
 class Workspace(BaseModel):
