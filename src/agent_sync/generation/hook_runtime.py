@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from json import dumps, load, loads
+from os.path import normpath
 from pathlib import Path
 from subprocess import PIPE, run
 from sys import argv, exit, stderr, stdin, stdout
@@ -84,7 +85,7 @@ def edited_files(tool: object, raw_input: object, cwd: Path) -> list[str]:
     else:
         return []
 
-    return list(dict.fromkeys(str(cwd / path) for path in candidates if isinstance(path, str) and path))
+    return list(dict.fromkeys(normpath(cwd / path) for path in candidates if isinstance(path, str) and path))
 
 
 def hook_metadata(harness: str, event: str, raw: dict[str, object]) -> HookMetadata:

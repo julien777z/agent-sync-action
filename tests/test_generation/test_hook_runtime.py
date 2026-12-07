@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 from shlex import join
 
 import pytest
@@ -252,3 +253,54 @@ def test_pre_compact_block_uses_the_native_decision(harness: Harness, expected: 
         text=True,
     )
     assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.parametrize(
+    ("harness", "payload", "expected_paths"),
+    [
+        (
+            Harness.CLAUDE_CODE,
+            {"tool_name": "Edit", "tool_input": {"file_path": "../name.txt"}},
+            ["name.txt"],
+        ),
+        (
+            Harness.CODEX,
+            {
+                "tool_name": "apply_patch",
+                "tool_input": {"command": "*** Update File: before.txt\n*** Move to: ../after.txt"},
+            },
+            ["after.txt"],
+        ),
+        (
+            Harness.CURSOR,
+            {"tool_name": "Write", "tool_input": {"file_path": "../notes.txt"}, "tool_output": "Saved."},
+            ["notes.txt"],
+        ),
+    ],
+)
+def test_post_tool_hook_reports_edited_files(
+    tmp_path: Path, harness: Harness, payload: dict[str, object], expected_paths: list[str]
+) -> None:
+    """Report absolute edited paths and preserve the project root for nested working directories."""
+
+    (tmp_path / ".git").mkdir()
+    cwd = tmp_path / "subdirectory"
+    cwd.mkdir()
+    script = cwd / "check.py"
+    expected = {
+        "harness": harness.value,
+        "project_dir": str(tmp_path),
+        "edited_files": [str(tmp_path / path) for path in expected_paths],
+    }
+    script.write_text(f"import json, sys\nassert json.load(sys.stdin)['agent_sync'] == {expected!r}\n")
+    command = shared_hook_command(harness, "PostToolUse", join(["python3", str(script)]))
+
+    subprocess.run(
+        command,
+        shell=True,
+        cwd=cwd,
+        input=json.dumps({"session_id": "test", "conversation_id": "test", **payload}),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
