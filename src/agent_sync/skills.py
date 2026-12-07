@@ -10,19 +10,30 @@ def child_directories(root: Path) -> list[Path]:
 
 
 def discover_skill_directories(root: Path) -> list[Path]:
-    """Return every skill directory under a root, descending through grouping folders."""
+    """Return skills under canonical grouping folders, including linked groups."""
+
+    return discover_group(root, {root.resolve()}, linked=root.is_symlink())
+
+
+def discover_group(root: Path, ancestors: set[Path], linked: bool) -> list[Path]:
+    """Walk a grouping folder without revisiting one of its ancestors."""
 
     directories: list[Path] = []
 
     for path in child_directories(root):
-        if (path / "SKILL.md").exists():
+        if (path / "SKILL.md").is_file():
             directories.append(path)
 
             continue
 
-        nested = [] if path.is_symlink() else discover_skill_directories(path)
+        resolved = path.resolve()
+        if resolved in ancestors:
+            raise AgentSyncError(f"Skill grouping folder {path} links back to {resolved}")
 
-        if not nested:
+        nested_linked = linked or path.is_symlink()
+        nested = discover_group(path, ancestors | {resolved}, nested_linked)
+
+        if not nested and not nested_linked:
             raise AgentSyncError(f"Missing SKILL.md in {path}")
 
         directories.extend(nested)

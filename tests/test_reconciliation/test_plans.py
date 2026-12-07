@@ -189,6 +189,22 @@ class TestReconciliation:
         assert neighbour not in plan.stale_paths
         assert not any(stale_path in neighbour.parents for stale_path in plan.stale_paths)
 
+    def test_relocation_does_not_delete_through_a_linked_harness(self, workspace: Workspace) -> None:
+        """Relocating a managed output must preserve the files behind a root link."""
+
+        materialize_every_source_kind(workspace)
+        shared = workspace.root / "shared-claude"
+        shared.mkdir()
+        settings = shared / "settings.json"
+        settings.write_text("shared settings")
+        (workspace.root / ".claude").symlink_to(shared, target_is_directory=True)
+        relocated = Workspace(root=workspace.root, output_dirname=".agents/.auto_generated")
+
+        mirror_harnesses(relocated, dry_run=False)
+
+        assert settings.read_text() == "shared settings"
+        assert (workspace.root / ".claude").is_symlink()
+
     def test_relocated_output_keeps_what_it_does_not_write(
         self,
         relocated_workspace: Workspace,

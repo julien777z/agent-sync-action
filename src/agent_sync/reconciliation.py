@@ -143,7 +143,11 @@ def find_abandoned_outputs(workspace: Workspace, manifest: Manifest) -> set[Path
         for output in manifest.outputs
         if output.target_path.is_relative_to(output_root(workspace))
     }
-    abandoned = {path for path in relocated if path.is_symlink() or path.exists()}
+    abandoned = {
+        path
+        for path in relocated
+        if not find_parent_blockers(workspace, path) and (path.is_symlink() or path.exists())
+    }
 
     for harness in {output.harness for output in manifest.outputs if output.harness is not None}:
         harness_root = harness.root(workspace.root)
