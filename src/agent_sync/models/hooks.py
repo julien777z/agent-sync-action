@@ -22,6 +22,7 @@ class CommandHook(BaseModel):
     type: Literal["command"]
     command: str = Field(min_length=1)
     timeout: int | None = Field(default=None, gt=0, le=2**64 - 1)
+    protocol: Literal["shared"] | None = None
 
 
 class HookMatcher(BaseModel):

@@ -263,12 +263,28 @@ relative to `__file__`. Choose any entrypoint filename in `command`; Agent Sync 
 folder without guessing which file to execute.
 Python bytecode caches are excluded from the source tree being mirrored.
 
-Registration is shared; input JSON, tool names, matcher semantics, outputs and lifecycle timing
+With the default protocol, input JSON, tool names, matcher semantics, outputs and lifecycle timing
 are owned by each harness. Write the entrypoint for the events it handles using the
 [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), and
 [Cursor](https://cursor.com/docs/hooks) contracts. For example, Cursor session hooks apply to local
-IDE sessions, while its cloud agents do not expose that same session lifecycle. Agent Sync does
-not add a runtime wrapper or normalize hook payloads.
+IDE sessions, while its cloud agents do not expose that same session lifecycle.
+
+Use `{{harness}}` in a command where the script needs the name of the calling harness. It expands
+to `claude`, `codex`, or `cursor`.
+
+Set `"protocol": "shared"` on a command hook to use one JSON input and output contract across
+harnesses. The generated command requires Python 3.9 or later. The handler receives the event name
+in `hook_event_name`, the conversation ID in `session_id`, and the available actions in
+`hook_capabilities`. Input also includes event-specific fields such as `prompt`, `tool_input`, or
+`stop_hook_active` when supplied by the harness. `agent_sync` includes `harness`, `project_dir`,
+and any `edited_files` reported by supported post-tool edit events. The shared protocol keeps
+native registration, including matcher syntax and trust review.
+
+Write no output or `{}` to proceed. Where the event advertises the action, return
+`{"decision":"block","reason":"..."}`, `{"decision":"ask","reason":"..."}`,
+`{"additional_context":"..."}`, or `{"user_message":"..."}`. The runtime translates those
+fields into native hook responses. A shared prompt or pre-tool handler that fails stops its
+pending action.
 
 Pointing commands to canonical scripts through the Git root keeps them usable from subdirectories
 and with custom source or output directories. Adjust the canonical path when using `agents-dir`.
@@ -321,6 +337,9 @@ For example, this installs the
 - `name`: skill name, used locally unless `skill_name_override` is set.
 - `repo`: source GitHub repository in `owner/repo` form.
 - `skill`: upstream slug when it differs from `name`.
+- `source_path`: optional path to the exact upstream skill directory relative to the repository,
+  useful when a repository has multiple copies of a skill. The directory must contain its
+  `SKILL.md` and may not contain symlinks.
 - `category`: optional grouping path under `.agents/skills/`, with `/` between nested categories.
   Omitted, the skill sits at the top level. Each refresh installs the skill in this category and
   moves it here from anywhere else in the tree.

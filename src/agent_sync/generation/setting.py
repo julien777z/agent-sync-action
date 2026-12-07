@@ -1,6 +1,7 @@
 import json
 
 from agent_sync.generation.artifact import GENERATED_FILE_NOTICE
+from agent_sync.generation.hook_command import render_hook_commands
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
 from agent_sync.models.settings import COMMAND_PERMISSIONS_FILENAME, ClaudeSettings, CodexSettings
@@ -48,7 +49,8 @@ def generate_claude_code_settings(
     values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
 
     if context.hook_config is not None:
-        values["hooks"] = context.hook_config.model_dump(by_alias=True, exclude_none=True)["hooks"]
+        hooks = render_hook_commands(context.hook_config, harness)
+        values["hooks"] = hooks.model_dump(by_alias=True, exclude_none=True)["hooks"]
 
     return [
         GeneratedFile(
