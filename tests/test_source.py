@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from agent_sync.models.output import Harness
@@ -57,6 +59,32 @@ class TestCanonicalSources:
         source_config = load_source_config(workspace)
 
         assert source_config.settings[Harness.CURSOR].model == "cursor-model"
+
+    @pytest.mark.parametrize(
+        ("permissions", "field"),
+        [
+            ([], "permissions"),
+            ({"allow": [True]}, "permissions.allow.0"),
+            ({"deny": "Read"}, "permissions.deny"),
+        ],
+    )
+    def test_native_permission_shapes_fail_at_source(
+        self,
+        workspace: Workspace,
+        permissions: object,
+        field: str,
+    ) -> None:
+        """Reject invalid native permissions even without a shared policy."""
+
+        settings_dir(workspace).mkdir()
+        path = settings_dir(workspace) / "claude.json"
+        path.write_text(json.dumps({"permissions": permissions}))
+
+        with pytest.raises(AgentSyncError) as error:
+            load_source_config(workspace)
+
+        assert str(path) in str(error.value)
+        assert field in str(error.value)
 
     @pytest.mark.parametrize("slug", ["Bad Name", "UPPER", "-leading"])
     def test_invalid_model_slug_fails(self, workspace: Workspace, slug: str) -> None:

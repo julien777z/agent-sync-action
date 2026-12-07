@@ -1,6 +1,7 @@
 from agent_sync.models.output import Harness
 from agent_sync.models.settings import (
     AgentModelOverride,
+    ClaudeSettings,
     CodexSettings,
     CommandPermissions,
     PlatformSettings,
@@ -14,7 +15,7 @@ from agent_sync.workspace import agents_dir, models_dir, settings_dir
 def load_source_config(workspace: Workspace) -> SourceConfig:
     """Load all harness settings and agent model overrides."""
 
-    settings: dict[Harness, PlatformSettings | CodexSettings] = {}
+    settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings] = {}
 
     if settings_dir(workspace).exists():
         for path in sorted(settings_dir(workspace).glob("*.json")):
@@ -23,7 +24,13 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
             except ValueError as exc:
                 raise AgentSyncError(f"Unsupported harness settings file: {path}") from exc
 
-            model = CodexSettings if harness is Harness.CODEX else PlatformSettings
+            match harness:
+                case Harness.CLAUDE_CODE:
+                    model = ClaudeSettings
+                case Harness.CODEX:
+                    model = CodexSettings
+                case Harness.CURSOR:
+                    model = PlatformSettings
             loaded = load_json_model(path, model)
 
             if loaded is not None:

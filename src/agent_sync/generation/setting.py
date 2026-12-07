@@ -1,10 +1,9 @@
 import json
-from typing import cast
 
 from agent_sync.generation.artifact import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
-from agent_sync.models.settings import CodexSettings, PlatformSettings
+from agent_sync.models.settings import ClaudeSettings, CodexSettings
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
@@ -19,37 +18,25 @@ def generate_claude_code_settings(
 
     permissions = context.source_config.permissions
 
-    if not isinstance(settings, PlatformSettings):
+    if not isinstance(settings, ClaudeSettings):
         if context.hook_config is None and permissions is None:
             return []
 
-        settings = PlatformSettings()
-
-    values = settings.model_dump(exclude_none=True, exclude={"$comment"})
+        settings = ClaudeSettings()
 
     if permissions is not None:
-        native = values.get("permissions", {})
-        if not isinstance(native, dict):
-            raise AgentSyncError("Claude permissions must be an object")
-
-        native = cast(dict[str, object], native)
-        native_allow = native.get("allow", [])
-        if not isinstance(native_allow, list) or not all(
-            isinstance(rule, str) for rule in cast(list[object], native_allow)
-        ):
-            raise AgentSyncError("Claude permission allow rules must be a list of strings")
-
         shared_allow = [f"Bash({' '.join(prefix)}:*)" for prefix in permissions.allow]
-        values["permissions"] = {
-            **native,
-            "allow": list(dict.fromkeys([*cast(list[str], native_allow), *shared_allow])),
-        }
+        allowed = list(dict.fromkeys([*settings.permissions.allow, *shared_allow]))
+        merged = settings.permissions.model_copy(update={"allow": allowed})
+        settings = settings.model_copy(update={"permissions": merged})
 
     if "hooks" in (settings.model_extra or {}):
         raise AgentSyncError(
             f"Define hooks in {agents_dir(context.workspace) / 'hooks/hooks.json'}; "
             f"{settings_dir(context.workspace) / 'claude.json'} must omit hooks"
         )
+
+    values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
 
     if context.hook_config is not None:
         values["hooks"] = context.hook_config.model_dump(by_alias=True, exclude_none=True)["hooks"]

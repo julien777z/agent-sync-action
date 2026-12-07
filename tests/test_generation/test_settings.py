@@ -103,12 +103,16 @@ class TestSettingsGeneration:
         source = agents_dir(workspace)
         (source / "permissions.json").write_text('{"allow":[["npm","run","check"]]}')
 
+        native = {"allow": ["Read"], "deny": ["Bash(npm publish:*)"], "defaultMode": "default"}
+        settings_dir(workspace).mkdir()
+        (settings_dir(workspace) / "claude.json").write_text(json.dumps({"permissions": native}))
+
         mirror_harnesses(workspace, dry_run=False)
 
         claude = json.loads((workspace.root / ".claude/settings.json").read_text())
         codex = workspace.root / ".codex/rules/agent-sync-permissions.rules"
 
-        assert claude["permissions"] == {"allow": ["Bash(npm run check:*)"]}
+        assert claude["permissions"] == {**native, "allow": ["Read", "Bash(npm run check:*)"]}
         assert 'prefix_rule(pattern=["npm", "run", "check"], decision="allow")' in codex.read_text()
         assert mirror_harnesses(workspace, dry_run=True) is False
 

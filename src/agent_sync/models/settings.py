@@ -18,6 +18,22 @@ class PlatformSettings(BaseModel):
     model: str | None = None
 
 
+class ClaudePermissions(BaseModel):
+    """Validate native Claude rule lists while preserving other permission settings."""
+
+    model_config = ConfigDict(extra="allow", strict=True)
+
+    allow: list[str] = Field(default_factory=list)
+    ask: list[str] = Field(default_factory=list)
+    deny: list[str] = Field(default_factory=list)
+
+
+class ClaudeSettings(PlatformSettings):
+    """Validate Claude Code settings consumed by the generator."""
+
+    permissions: ClaudePermissions = Field(default_factory=ClaudePermissions)
+
+
 class CodexSettings(BaseModel):
     """Validate source settings for generated Codex project configuration."""
 
@@ -101,7 +117,7 @@ class SourceConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    settings: dict[Harness, PlatformSettings | CodexSettings]
+    settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings]
     model_overrides: dict[str, AgentModelOverride]
     permissions: CommandPermissions | None = None
 
