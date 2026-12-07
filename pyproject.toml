@@ -38,7 +38,7 @@ env = [
 
 [tool.black]
 line-length = 110
-target-version = ["py312", "py313", "py314"]
+target-version = ["py312"]
 
 [tool.pyright]
 include = ["src", "tests"]
