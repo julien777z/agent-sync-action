@@ -275,6 +275,24 @@ and with custom source or output directories. Adjust the canonical path when usi
 Relocated outputs must be installed where the harness discovers them. Codex project hooks require
 a trusted project and review of the hook definition; Agent Sync leaves native trust review to Codex.
 
+### Shared Command Permissions
+
+Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
+a literal argument prefix:
+
+```json
+{
+  "allow": [["npm", "run", "check"]],
+  "ask": [["npm", "install"]],
+  "deny": [["npm", "publish"]]
+}
+```
+
+Agent Sync writes supported rules to Claude Code settings and Codex exec policy. Harnesses that
+cannot express a rule omit it. The canonical file keeps the rule for any adapter that adds support.
+If rules overlap, deny takes precedence over ask, and ask over allow. Codex allow rules run
+matching commands outside its sandbox, so keep grants scoped to trusted commands and workspaces.
+
 ## External Skills
 
 To add an external skill, find it on [skills.sh](https://www.skills.sh/), then add it to
@@ -345,13 +363,3 @@ Both commands take `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes
 ## Versioning
 
 Use `@v0` for the moving major release or pin an immutable `vX.Y.Z` tag.
-
-
-### Shared Command Permissions
-
-Put command grants in `.agents/permissions.json`. Each entry is a literal
-argument prefix, such as `{"allow": [["npm", "run", "check"], ["npm", "ci"]]}`.
-The mirror writes Claude Code shell rules into `.claude/settings.json` and
-Codex prefix rules into `.codex/rules/agent-sync-permissions.rules`.
-Keep native Claude options such as `deny` and `ask` in its settings source.
-Codex allow rules run matching commands outside its sandbox. Keep grants narrow and enable them only in trusted workspaces.

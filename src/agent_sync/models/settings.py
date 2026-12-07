@@ -1,13 +1,14 @@
 import json
-import re
 import tomllib
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from agent_sync.models.output import Harness
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline, escapes_base_directory
+
+COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
 
 class PlatformSettings(BaseModel):
@@ -92,22 +93,26 @@ class AgentModelOverride(BaseModel):
                 return None
 
 
+type CommandToken = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:/-]+$")]
+type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
+
+
 class CommandPermissions(BaseModel):
-    """Validate portable shell command prefixes."""
+    """Validate portable shell command rules."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    allow: list[list[str]]
+    allow: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
 
-    @field_validator("allow")
+    @field_validator("allow", "ask", "deny")
     @classmethod
-    def validate_prefixes(cls, prefixes: list[list[str]]) -> list[list[str]]:
-        for prefix in prefixes:
-            if len(prefix) < 2 or any(not re.fullmatch(r"[a-zA-Z0-9_.:/-]+", word) for word in prefix):
-                raise ValueError("Use literal command prefixes with at least two tokens")
+    def validate_unique_prefixes(cls, prefixes: list[CommandPrefix]) -> list[CommandPrefix]:
+        """Reject duplicate prefixes within one decision."""
 
         if len({tuple(prefix) for prefix in prefixes}) != len(prefixes):
-            raise ValueError("Command prefixes must be unique")
+            raise ValueError("Command prefixes must be unique per decision")
 
         return prefixes
 
@@ -150,7 +155,16 @@ class Workspace(BaseModel):
 
         output = Path(self.output_dirname)
         enclosing = {output, *output.parents}
-        source_names = ("skills", "agents", "rules", "hooks", "settings", "models", "resources")
+        source_names = (
+            "skills",
+            "agents",
+            "rules",
+            "hooks",
+            "settings",
+            "models",
+            "resources",
+            COMMAND_PERMISSIONS_FILENAME,
+        )
 
         if enclosing & {Path(self.agents_dirname) / name for name in source_names}:
             raise ValueError("Generated output directory must sit outside the directories a run reads")

@@ -100,20 +100,37 @@ class TestSettingsGeneration:
         }
 
     def test_shared_command_permissions_render_native_rules(self, workspace: Workspace) -> None:
-        source = agents_dir(workspace)
-        (source / "permissions.json").write_text('{"allow":[["npm","run","check"]]}')
+        """Translate portable rules and preserve compatible native settings."""
 
-        native = {"allow": ["Read"], "deny": ["Bash(npm publish:*)"], "defaultMode": "default"}
+        source = agents_dir(workspace)
+        (source / "permissions.json").write_text(
+            '{"allow":[["npm","run"]],"ask":[["npm","run","check"]],"deny":[["npm","run","check","--watch"]]}'
+        )
+
+        native = {
+            "allow": ["Read", "Bash(npm run:*)"],
+            "deny": ["Bash(npm publish:*)"],
+            "defaultMode": "default",
+        }
         settings_dir(workspace).mkdir()
         (settings_dir(workspace) / "claude.json").write_text(json.dumps({"permissions": native}))
 
         mirror_harnesses(workspace, dry_run=False)
 
         claude = json.loads((workspace.root / ".claude/settings.json").read_text())
-        codex = workspace.root / ".codex/rules/agent-sync-permissions.rules"
+        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
 
-        assert claude["permissions"] == {**native, "allow": ["Read", "Bash(npm run check:*)"]}
-        assert 'prefix_rule(pattern=["npm", "run", "check"], decision="allow")' in codex.read_text()
+        assert claude["permissions"] == {
+            **native,
+            "ask": ["Bash(npm run check:*)"],
+            "deny": ["Bash(npm publish:*)", "Bash(npm run check --watch:*)"],
+        }
+        assert codex.splitlines()[1:] == [
+            'prefix_rule(pattern=["npm", "run"], decision="allow")',
+            'prefix_rule(pattern=["npm", "run", "check"], decision="prompt")',
+            'prefix_rule(pattern=["npm", "run", "check", "--watch"], decision="forbidden")',
+        ]
+        assert not (workspace.root / ".cursor").exists()
         assert mirror_harnesses(workspace, dry_run=True) is False
 
     def test_codex_capacity_overwrites_existing_toml(

@@ -3,7 +3,7 @@ import json
 from agent_sync.generation.artifact import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
-from agent_sync.models.settings import ClaudeSettings, CodexSettings
+from agent_sync.models.settings import COMMAND_PERMISSIONS_FILENAME, ClaudeSettings, CodexSettings
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
@@ -25,10 +25,19 @@ def generate_claude_code_settings(
         settings = ClaudeSettings()
 
     if permissions is not None:
-        shared_allow = [f"Bash({' '.join(prefix)}:*)" for prefix in permissions.allow]
-        allowed = list(dict.fromkeys([*settings.permissions.allow, *shared_allow]))
-        merged = settings.permissions.model_copy(update={"allow": allowed})
-        settings = settings.model_copy(update={"permissions": merged})
+        native = settings.permissions
+        rules = {
+            decision: list(
+                dict.fromkeys([*existing, *(f"Bash({' '.join(prefix)}:*)" for prefix in prefixes)])
+            )
+            for decision, existing, prefixes in (
+                ("allow", native.allow, permissions.allow),
+                ("ask", native.ask, permissions.ask),
+                ("deny", native.deny, permissions.deny),
+            )
+            if prefixes
+        }
+        settings = settings.model_copy(update={"permissions": native.model_copy(update=rules)})
 
     if "hooks" in (settings.model_extra or {}):
         raise AgentSyncError(
@@ -58,7 +67,7 @@ def generate_claude_code_settings(
                 agents_dir(context.workspace) / "hooks/hooks.json"
                 if context.hook_config is not None
                 else (
-                    agents_dir(context.workspace) / "permissions.json"
+                    agents_dir(context.workspace) / COMMAND_PERMISSIONS_FILENAME
                     if permissions is not None
                     else settings_dir(context.workspace) / f"{harness.value}.json"
                 )
@@ -116,7 +125,15 @@ def generate_command_permissions(
     content = "\n".join(
         [
             f"# {GENERATED_FILE_NOTICE}",
-            *(f'prefix_rule(pattern={json.dumps(prefix)}, decision="allow")' for prefix in permissions.allow),
+            *(
+                f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
+                for decision, prefixes in (
+                    ("allow", permissions.allow),
+                    ("prompt", permissions.ask),
+                    ("forbidden", permissions.deny),
+                )
+                for prefix in prefixes
+            ),
         ]
     )
 
@@ -125,7 +142,7 @@ def generate_command_permissions(
             target_path=harness.root(output_root(context.workspace)) / "rules/agent-sync-permissions.rules",
             content=ensure_trailing_newline(content),
             artifact=ArtifactKind.SETTING,
-            source_path=agents_dir(context.workspace) / "permissions.json",
+            source_path=agents_dir(context.workspace) / COMMAND_PERMISSIONS_FILENAME,
             harness=harness,
         ),
     ]

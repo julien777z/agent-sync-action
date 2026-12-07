@@ -1,5 +1,6 @@
 from agent_sync.models.output import Harness
 from agent_sync.models.settings import (
+    COMMAND_PERMISSIONS_FILENAME,
     AgentModelOverride,
     ClaudeSettings,
     CodexSettings,
@@ -46,7 +47,7 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
             if loaded is not None:
                 overrides[slug] = loaded
 
-    permissions_path = agents_dir(workspace) / "permissions.json"
+    permissions_path = agents_dir(workspace) / COMMAND_PERMISSIONS_FILENAME
     permissions = load_json_model(permissions_path, CommandPermissions)
 
     return SourceConfig(settings=settings, model_overrides=overrides, permissions=permissions)
