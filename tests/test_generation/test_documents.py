@@ -17,6 +17,16 @@ from tests.factories import HooksConfigFactory, RuleFrontMatterFactory, material
 class TestDocumentGeneration:
     """Test that agents, rules, and hooks use their artifact formats."""
 
+    def test_rules_ignore_the_directory_readme(self, workspace: Workspace) -> None:
+        """A rule folder can document its contents in README.md."""
+
+        folder = agents_dir(workspace) / "rules"
+        folder.mkdir()
+        (folder / "README.md").write_text("# Rules\n")
+        materialize_rule(folder / "python.md", RuleFrontMatterFactory.build())
+
+        assert [rule.slug for rule in load_context(workspace).rules] == ["python"]
+
     def test_agent_model_override_precedes_harness_default(
         self,
         workspace: Workspace,

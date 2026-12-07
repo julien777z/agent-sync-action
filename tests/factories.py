@@ -194,6 +194,7 @@ class ExternalSkillFactory(ModelFactory[ExternalSkill]):
     name = "sample"
     repo = "example/repository"
     skill = None
+    source_path = None
     category = None
     skill_name_override = None
     update_on_sync = True

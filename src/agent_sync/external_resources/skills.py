@@ -42,14 +42,32 @@ def update_external_skill(
             working_directory / "source",
         )
 
-        install_skill(skill, working_directory, source_root, config)
+        selected_root = source_root
+        if skill.source_path is not None:
+            selected_root = source_root / skill.source_path
+            document = selected_root / "SKILL.md"
+            if (
+                any(path.is_symlink() for path in document.parents if path.is_relative_to(source_root))
+                or document.is_symlink()
+                or not document.is_file()
+                or any(path.is_symlink() for path in selected_root.rglob("*"))
+            ):
+                raise RuntimeError(
+                    f"Skill source must have SKILL.md and contain no links: {skill.source_path}"
+                )
+
+        install_skill(skill, working_directory, selected_root, config)
 
         installed = locate_skill_directory(
             working_directory,
             skill.upstream_skill,
             excluded_root=source_root,
         )
-        source_skill = locate_skill_directory(source_root, skill.upstream_skill)
+        source_skill = (
+            selected_root
+            if skill.source_path is not None
+            else locate_skill_directory(source_root, skill.upstream_skill)
+        )
 
         if source_skill == source_root:
             supplement_root_assets(installed, source_root)

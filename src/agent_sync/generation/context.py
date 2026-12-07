@@ -249,6 +249,9 @@ def load_markdown_sources[T: BaseModel](
     sources: list[tuple[Path, str, T, str]] = []
 
     for path in sorted(directory.glob("*.md")):
+        if path.name == "README.md":
+            continue
+
         slug = validate_slug(path.stem, path)
         content = read_optional_text(path)
 

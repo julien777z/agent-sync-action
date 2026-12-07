@@ -358,11 +358,63 @@ class TestExternalSkillBoundaries:
         """Test that root skills are found among sibling skill documents."""
 
         (tmp_path / "SKILL.md").write_text("---\nname: root-skill\ndescription: Root skill.\n---\n\nRoot.\n")
-        nested = tmp_path / "skills/nested"
+        nested = tmp_path / "skills/root-skill"
         nested.mkdir(parents=True)
-        (nested / "SKILL.md").write_text("---\nname: nested\ndescription: Nested skill.\n---\n\nNested.\n")
+        (nested / "SKILL.md").write_text(
+            "---\nname: root-skill\ndescription: Nested skill.\n---\n\nNested.\n"
+        )
 
         assert installer.locate_skill_directory(tmp_path, "root-skill") == tmp_path
+
+    @pytest.mark.parametrize("linked", [False, True])
+    def test_external_skill_selects_exact_source_path(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        workspace: Workspace,
+        linked: bool,
+    ) -> None:
+        """Pass only the selected skill to the installer and reject linked sources."""
+
+        skill = ROOT_LEVEL_SKILL.model_copy(update={"source_path": "collection/sample"})
+
+        def download(repository: str, revision: str, destination: Path) -> Path:
+            root = destination / "repository"
+            collection = root / "collection"
+            other = root / "other/sample"
+            collection.mkdir(parents=True)
+            materialize_skill(other / "SKILL.md", SkillFrontMatterFactory.build(name=skill.upstream_skill))
+            selected = collection / "sample"
+            if linked:
+                selected.symlink_to(other, target_is_directory=True)
+            else:
+                materialize_skill(
+                    selected / "SKILL.md",
+                    SkillFrontMatterFactory.build(name=skill.upstream_skill),
+                    body="Selected source.",
+                )
+            return root
+
+        def install(requested: ExternalSkill, work: Path, source: Path, config: ActionConfig) -> None:
+            assert source.relative_to(work) == Path("source/repository/collection/sample")
+            target = work / "installed" / requested.upstream_skill / "SKILL.md"
+            target.parent.mkdir(parents=True)
+            target.write_text((source / "SKILL.md").read_text())
+
+        def resolve(repository: str) -> str:
+            return "a" * 40
+
+        monkeypatch.setattr(skills, "resolve_revision", resolve)
+        monkeypatch.setattr(skills, "download_snapshot", download)
+        monkeypatch.setattr(skills, "install_skill", install)
+        skills_dir = agents_dir(workspace) / "skills"
+
+        if linked:
+            with pytest.raises(RuntimeError, match="contain no links"):
+                update_external_skill(workspace, skill, skills_dir, dry_run=False, config=ActionConfig())
+            assert not skills_dir.exists()
+        else:
+            assert update_external_skill(workspace, skill, skills_dir, dry_run=False, config=ActionConfig())
+            assert "Selected source." in (skills_dir / skill.relative_path / "SKILL.md").read_text()
 
     def test_one_snapshot_drives_installation_and_assets(
         self,
