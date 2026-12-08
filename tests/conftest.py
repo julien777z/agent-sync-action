@@ -9,7 +9,7 @@ from typing import Final
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 from tests.factories import FAKE_CODEX
 

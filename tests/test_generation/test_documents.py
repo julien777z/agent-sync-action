@@ -7,9 +7,10 @@ from agent_sync.generation.hooks import generate_hook_files
 from agent_sync.generation.instructions import generate_instructions
 from agent_sync.generation.rules import generate_codex_rules, generate_rule_mirrors
 from agent_sync.models.output import ArtifactKind, GeneratedFile, Harness
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir, models_dir, settings_dir
-from tests.factories import HooksConfigFactory, RuleFrontMatterFactory, materialize_rule, load_context
+from agent_sync.generation.sources import load_generation_context
+from tests.factories import HooksConfigFactory, RuleFrontMatterFactory, materialize_rule
 
 
 class TestDocumentGeneration:
@@ -23,7 +24,7 @@ class TestDocumentGeneration:
         (folder / "README.md").write_text("# Rules\n")
         materialize_rule(folder / "python.md", RuleFrontMatterFactory.build())
 
-        assert [rule.slug for rule in load_context(workspace).rules] == ["python"]
+        assert [rule.slug for rule in load_generation_context(workspace).rules] == ["python"]
 
     def test_agent_model_override_precedes_harness_default(
         self,
@@ -41,7 +42,7 @@ class TestDocumentGeneration:
             '{"claude_code":"override","cursor":"cursor-model"}'
         )
 
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = [
             *generate_agents(context, Harness.CLAUDE_CODE),
             *generate_agents(context, Harness.CURSOR),
@@ -67,7 +68,7 @@ class TestDocumentGeneration:
         source = agents_dir(workspace) / "rules/python.md"
         materialize_rule(source, RuleFrontMatterFactory.build(name="removed", always_apply=False))
         original = source.read_text()
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = [
             *generate_instructions(context),
             *generate_rule_mirrors(context, Harness.CLAUDE_CODE),
@@ -95,7 +96,7 @@ class TestDocumentGeneration:
         source = rules_dir / "git.md"
         source.write_text('---\nstarlark: |\n  allow_rule(prefix_rule = ["git", "status"])\n' "---\n")
 
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = generate_codex_rules(context, Harness.CODEX)
 
         assert len(outputs) == 1
@@ -147,7 +148,7 @@ class TestDocumentGeneration:
         source.parent.mkdir()
         source.write_text(f"---\n{scope}\nalwaysApply: false\n---\n\n# Rule\n")
         original = source.read_bytes()
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
 
         for harness, scope_key, other_key in (
             (Harness.CLAUDE_CODE, "paths", "globs"),
@@ -177,7 +178,7 @@ class TestDocumentGeneration:
         source.parent.mkdir(parents=True)
         source.write_text('---\npaths: ["**/*.py", "**/*.pyi"]\nalwaysApply: false\n---\n\n# Rule\n')
 
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         instructions = next(
             output
             for output in generate_instructions(context)
@@ -219,7 +220,7 @@ class TestDocumentGeneration:
         config.hooks["SessionStart"][0].hooks[0].command = f'python3 ".agents/hooks/{filename}"'
         (hooks_dir / "hooks.json").write_text(config.model_dump_json(exclude_none=True))
 
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = generate_hook_files(context, harness)
 
         output = next(

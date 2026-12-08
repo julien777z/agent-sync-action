@@ -2,7 +2,7 @@ import os
 import shutil
 from pathlib import Path
 
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 
 

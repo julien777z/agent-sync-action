@@ -9,7 +9,7 @@ from agent_sync.generation.hooks import shared_hook_command
 from agent_sync.generation.hook_runtime import DIALECTS
 from agent_sync.models.hooks import HookEvent
 from agent_sync.models.output import Harness
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.workspace import agents_dir
 from tests.factories import HooksConfigFactory, materialize_hooks

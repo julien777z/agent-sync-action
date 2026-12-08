@@ -6,7 +6,7 @@ from typing import get_args
 import pytest
 
 from agent_sync.reconciliation import mirror_harnesses
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.models.output import Harness
 from agent_sync.models.hooks import HookEvent
 from agent_sync.utils import AgentSyncError

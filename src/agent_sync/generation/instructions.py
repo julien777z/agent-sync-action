@@ -4,7 +4,7 @@ from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.document import RuleFrontMatter
 from agent_sync.models.generation import GenerationContext, RuleSource
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import agents_dir
 

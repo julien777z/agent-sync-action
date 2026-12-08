@@ -5,7 +5,7 @@ import pytest
 
 from agent_sync.hook_approval import codex
 from agent_sync.models.hooks import CommandHook
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir

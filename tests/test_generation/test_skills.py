@@ -3,9 +3,10 @@ import pytest
 from agent_sync.utils import AgentSyncError
 from agent_sync.generation.skills import generate_skills
 from agent_sync.models.output import GeneratedLink, Harness
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
-from tests.factories import SkillFrontMatterFactory, load_context, materialize_skill
+from agent_sync.generation.sources import load_generation_context
+from tests.factories import SkillFrontMatterFactory, materialize_skill
 
 
 class TestSkillGeneration:
@@ -20,7 +21,7 @@ class TestSkillGeneration:
         front_matter = SkillFrontMatterFactory.build()
         source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
         materialize_skill(source, front_matter)
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = [output for harness in Harness for output in generate_skills(context, harness)]
         links = {
             output.target_path: output.link_target for output in outputs if isinstance(output, GeneratedLink)
@@ -41,7 +42,7 @@ class TestSkillGeneration:
         front_matter = SkillFrontMatterFactory.build()
         source = agents_dir(workspace) / "skills" / "doctors" / front_matter.name / "SKILL.md"
         materialize_skill(source, front_matter)
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = [output for harness in Harness for output in generate_skills(context, harness)]
         links = {
             output.target_path: output.link_target for output in outputs if isinstance(output, GeneratedLink)
@@ -65,7 +66,7 @@ class TestSkillGeneration:
         materialize_skill(skills_dir / "git" / front_matter.name / "SKILL.md", front_matter)
 
         with pytest.raises(AgentSyncError, match="defined twice"):
-            load_context(workspace)
+            load_generation_context(workspace)
 
     @pytest.mark.parametrize(
         "second_copy", ["member-b/skills", ".agents/skills/local"], ids=["linked", "local"]
@@ -91,7 +92,7 @@ class TestSkillGeneration:
         for tree in {linked_copy.parent.parent, second.parent.parent} - {skills_dir / "local"}:
             (skills_dir / tree.parent.name).symlink_to(tree, target_is_directory=True)
 
-        assert [source.slug for source in load_context(workspace).skills] == [other.name]
+        assert [source.slug for source in load_generation_context(workspace).skills] == [other.name]
         assert f"Skipping skill {shared.name!r}" in caplog.text
         assert str(skills_dir / "member-a" / shared.name) in caplog.text
 
@@ -104,7 +105,7 @@ class TestSkillGeneration:
         (agents_dir(workspace) / "skills" / "doctors" / "references").mkdir(parents=True)
 
         with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
-            load_context(workspace)
+            load_generation_context(workspace)
 
     def test_explicit_only_skill_links_to_one_canonical_directory(self, workspace: Workspace) -> None:
         front_matter = SkillFrontMatterFactory.build(disable_model_invocation=True)
@@ -112,7 +113,9 @@ class TestSkillGeneration:
         materialize_skill(source, front_matter)
 
         outputs = [
-            output for harness in Harness for output in generate_skills(load_context(workspace), harness)
+            output
+            for harness in Harness
+            for output in generate_skills(load_generation_context(workspace), harness)
         ]
         assert all(isinstance(output, GeneratedLink) for output in outputs)
         assert {output.link_target for output in outputs if isinstance(output, GeneratedLink)} == {
@@ -135,7 +138,7 @@ class TestSkillGeneration:
             metadata.write_text("policy: {}\n")
 
         with pytest.raises(AgentSyncError, match="Repository skills cannot contain"):
-            load_context(workspace)
+            load_generation_context(workspace)
 
     @pytest.mark.parametrize(
         "front_matter",
@@ -162,7 +165,7 @@ class TestSkillGeneration:
         )
 
         with pytest.raises(AgentSyncError):
-            load_context(workspace)
+            load_generation_context(workspace)
 
     def test_rejects_skill_directories_without_skill_documents(
         self,
@@ -173,4 +176,4 @@ class TestSkillGeneration:
         (agents_dir(workspace) / "skills/sample-skill").mkdir(parents=True)
 
         with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
-            load_context(workspace)
+            load_generation_context(workspace)

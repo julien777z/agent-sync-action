@@ -7,15 +7,15 @@ import pytest
 from agent_sync.generation.settings import generate_claude_code_settings
 from agent_sync.models.output import GeneratedFile, Harness
 from agent_sync.reconciliation import mirror_harnesses
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, settings_dir
+from agent_sync.generation.sources import load_generation_context
 from tests.factories import (
     HooksConfigFactory,
     RuleFrontMatterFactory,
     materialize_hooks,
     materialize_rule,
-    load_context,
 )
 
 
@@ -81,7 +81,7 @@ class TestSettingsGeneration:
             '"features":{"default_mode_request_user_input":true,"experimental-feature":false}}'
         )
 
-        outputs = generate_claude_code_settings(load_context(workspace), Harness.CLAUDE_CODE)
+        outputs = generate_claude_code_settings(load_generation_context(workspace), Harness.CLAUDE_CODE)
 
         assert len(outputs) == 1
         assert isinstance(outputs[0], GeneratedFile)

@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.output import GeneratedOutput, Harness
-from agent_sync.models.settings import SourceConfig, Workspace
+from agent_sync.models.settings import SourceConfig
+from agent_sync.models.workspace import Workspace
 
 
 class SkillSource(BaseModel):

@@ -10,13 +10,10 @@ from polyfactory.factories.pydantic_factory import ModelFactory
 from agent_sync.config import ActionConfig
 from agent_sync.document import render_front_matter
 from agent_sync.external_resources import directories, skills
-from agent_sync.generation.context import load_generation_context
-from agent_sync.models.generation import GenerationContext
 from agent_sync.models.hooks import CommandHook, HookMatcher, HooksConfig
 from agent_sync.models.document import RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.registry import ExternalDirectory, ExternalSkill, ResourcesRegistry
-from agent_sync.source import load_source_config
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 
 ROOT_LEVEL_SKILL: ExternalSkill = ExternalSkill(
@@ -106,12 +103,6 @@ for line in sys.stdin:
 """
 
 
-def load_context(workspace: Workspace) -> GenerationContext:
-    """Load generation inputs from one test workspace."""
-
-    return load_generation_context(workspace, load_source_config(workspace))
-
-
 def stub_skill_upstream(
     monkeypatch: pytest.MonkeyPatch,
     upstream_document: str | None = None,
@@ -188,12 +179,15 @@ def stub_external_directory_upstream(
 
         root = destination / "repository"
         materialize_tree(root / (snapshot_path or resource.source_path), files)
+
         for link, target in (links or {}).items():
             link_path = root / link
             link_path.parent.mkdir(parents=True, exist_ok=True)
             link_path.symlink_to(target, target_is_directory=True)
+
         if root_license is not None:
             (root / "LICENSE").write_text(root_license, encoding="utf-8")
+
         return root
 
     monkeypatch.setattr(directories, "resolve_revision", fake_resolve)

@@ -4,7 +4,7 @@ from typing import Final
 from agent_sync.hook_approval.codex import approve_codex_hooks
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.output import Harness
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 
 type HookApprover = Callable[[Workspace, HooksConfig], None]
 

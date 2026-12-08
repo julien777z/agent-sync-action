@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Final
 
 from agent_sync.generation.notice import has_generated_notice
-from agent_sync.generation.context import load_generation_context
+from agent_sync.generation.sources import load_generation_context
 from agent_sync.generation.registry import (
     ARTIFACT_REGISTRY,
     generate_manifest,
@@ -21,8 +21,7 @@ from agent_sync.models.output import (
     Manifest,
     ReconciliationPlan,
 )
-from agent_sync.models.settings import Workspace
-from agent_sync.source import load_source_config
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import (
     agents_dir,
@@ -56,7 +55,7 @@ def mirror_harnesses(workspace: Workspace, dry_run: bool) -> bool:
     if not agents_dir(workspace).exists():
         raise AgentSyncError(f"Missing agents directory: {agents_dir(workspace)}")
 
-    context = load_generation_context(workspace, load_source_config(workspace))
+    context = load_generation_context(workspace)
     manifest = generate_manifest(context)
     plan = build_plan(workspace, manifest)
 

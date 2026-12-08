@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources.sync import sync_external_resources
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 

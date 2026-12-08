@@ -13,8 +13,8 @@ from agent_sync.external_resources.installer import (
 )
 from agent_sync.models.document import SkillFrontMatter
 from agent_sync.models.registry import ExternalSkill
-from agent_sync.models.settings import Workspace
-from agent_sync.skills import locate_skill_by_name
+from agent_sync.models.workspace import Workspace
+from agent_sync.skill_tree import locate_skill_by_name
 from agent_sync.utils import replace_tree, trees_differ
 
 logger: logging.Logger = logging.getLogger(__name__)

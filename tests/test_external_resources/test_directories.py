@@ -14,7 +14,7 @@ from agent_sync.models.registry import (
     ExternalSkill,
     ResourcesRegistry,
 )
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 from tests.factories import (
     ExternalResourceFactory,

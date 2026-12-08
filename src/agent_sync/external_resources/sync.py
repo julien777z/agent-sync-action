@@ -6,7 +6,7 @@ from agent_sync.config import ActionConfig
 from agent_sync.external_resources.directories import update_external_directory
 from agent_sync.external_resources.skills import update_external_skill
 from agent_sync.models.registry import ExternalSkill, ResourcesRegistry
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import load_json_model
 from agent_sync.workspace import agents_dir
 

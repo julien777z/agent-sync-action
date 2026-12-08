@@ -11,7 +11,7 @@ from agent_sync.external_resources.github import copy_legal_files, download_snap
 from agent_sync.external_resources.skills import normalize_skill_metadata, update_external_skill
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.models.document import SkillFrontMatter
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 from tests.conftest import GitHubUpstream
 from tests.factories import (

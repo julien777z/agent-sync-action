@@ -1,12 +1,11 @@
 import json
 import tomllib
-from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from agent_sync.models.output import Harness
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline, escapes_base_directory
+from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 
 COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
@@ -125,48 +124,3 @@ class SourceConfig(BaseModel):
     settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings]
     model_overrides: dict[str, AgentModelOverride]
     permissions: CommandPermissions | None = None
-
-
-class Workspace(BaseModel):
-    """Describe one repository and its canonical agent source directory."""
-
-    model_config = ConfigDict(frozen=True)
-
-    root: Path = Field(default_factory=Path.cwd)
-    agents_dirname: str = ".agents"
-    output_dirname: str = ""
-
-    @field_validator("output_dirname")
-    @classmethod
-    def validate_output_dirname(cls, value: str) -> str:
-        """Require generated harness trees to stay inside the repository."""
-
-        if escapes_base_directory(Path(value)):
-            raise ValueError("Generated output directory must be a relative path inside the repository")
-
-        return value
-
-    @model_validator(mode="after")
-    def validate_output_avoids_read_sources(self) -> Self:
-        """Require generated harness trees to sit outside every directory the run reads."""
-
-        if not self.output_dirname:
-            return self
-
-        output = Path(self.output_dirname)
-        enclosing = {output, *output.parents}
-        source_names = (
-            "skills",
-            "agents",
-            "rules",
-            "hooks",
-            "settings",
-            "models",
-            "resources",
-            COMMAND_PERMISSIONS_FILENAME,
-        )
-
-        if enclosing & {Path(self.agents_dirname) / name for name in source_names}:
-            raise ValueError("Generated output directory must sit outside the directories a run reads")
-
-        return self
