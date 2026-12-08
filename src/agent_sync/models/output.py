@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
@@ -61,6 +62,12 @@ class GeneratedLink(BaseModel):
     artifact: ArtifactKind
     source_path: Path
     harness: Harness
+
+    @property
+    def relative_target(self) -> str:
+        """Return the link's target relative to the directory holding the link."""
+
+        return os.path.relpath(self.link_target, self.target_path.parent)
 
 
 GeneratedOutput = Annotated[GeneratedFile | GeneratedLink, Field(discriminator="output_type")]
