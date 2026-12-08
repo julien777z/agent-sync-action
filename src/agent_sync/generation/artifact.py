@@ -134,17 +134,53 @@ def generate_hooks(context: GenerationContext, harness: Harness) -> list[Generat
 
 
 def generate_skills(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
-    """Link each harness skill to its canonical directory."""
+    """Mirror each harness skill, linking its whole directory unless it holds an excluded folder."""
 
     root = harness.root(output_root(context.workspace))
+    outputs: list[GeneratedOutput] = []
 
-    return [
-        GeneratedLink(
-            target_path=root / "skills" / source.slug,
-            link_target=source.directory,
-            artifact=ArtifactKind.SKILL,
-            source_path=source.path,
-            harness=harness,
-        )
-        for source in context.skills
-    ]
+    for source in context.skills:
+        target = root / "skills" / source.slug
+        excluded = {
+            entry
+            for entry in source.directory.iterdir()
+            if entry.name in context.workspace.skill_excludes and entry.is_dir()
+        }
+
+        if not excluded:
+            outputs.append(
+                GeneratedLink(
+                    target_path=target,
+                    link_target=source.directory,
+                    artifact=ArtifactKind.SKILL,
+                    source_path=source.path,
+                    harness=harness,
+                )
+            )
+
+            continue
+
+        for entry in sorted(set(source.directory.iterdir()) - excluded):
+            if entry == source.path:
+                # Codex skips a SKILL.md that is a symlink, so every harness gets a copy.
+                outputs.append(
+                    GeneratedFile(
+                        target_path=target / entry.name,
+                        content=source.path.read_text(encoding="utf-8"),
+                        artifact=ArtifactKind.SKILL,
+                        source_path=source.path,
+                        harness=harness,
+                    )
+                )
+            else:
+                outputs.append(
+                    GeneratedLink(
+                        target_path=target / entry.name,
+                        link_target=entry,
+                        artifact=ArtifactKind.SKILL,
+                        source_path=source.path,
+                        harness=harness,
+                    )
+                )
+
+    return outputs

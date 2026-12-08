@@ -20,3 +20,4 @@ class ActionConfig(BaseSettings):
     root: Path | None = None
     agents_dir: str = ".agents"
     output_dir: str = ""
+    skill_excludes: str = ""

@@ -2,10 +2,10 @@ import pytest
 
 from agent_sync.utils import AgentSyncError
 from agent_sync.generation.artifact import generate_skills
-from agent_sync.models.output import GeneratedLink, Harness
+from agent_sync.models.output import GeneratedFile, GeneratedLink, Harness
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir
-from tests.factories import SkillFrontMatterFactory, load_context, materialize_skill
+from tests.factories import SkillFrontMatterFactory, load_context, materialize_skill, materialize_tree
 
 
 class TestSkillGeneration:
@@ -31,6 +31,53 @@ class TestSkillGeneration:
             workspace.root / ".cursor/skills/sample-skill": source.parent,
             workspace.root / ".codex/skills/sample-skill": source.parent,
         }
+
+    def test_an_excluded_folder_is_left_out_of_every_harness_mirror(
+        self,
+        workspace: Workspace,
+    ) -> None:
+        """Test that a skill holding an excluded folder mirrors its other entries and a SKILL.md copy."""
+
+        workspace = Workspace(root=workspace.root, skill_excludes=("tests",))
+        front_matter = SkillFrontMatterFactory.build()
+        source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
+        materialize_skill(source, front_matter)
+        materialize_tree(source.parent, {"tests/case.md": "answer\n", "references/guide.md": "guide\n"})
+        context = load_context(workspace)
+
+        for harness in Harness:
+            target = harness.root(workspace.root) / "skills" / front_matter.name
+            outputs = generate_skills(context, harness)
+            links = {
+                output.target_path: output.link_target
+                for output in outputs
+                if isinstance(output, GeneratedLink)
+            }
+            files = {
+                output.target_path: output.content for output in outputs if isinstance(output, GeneratedFile)
+            }
+
+            assert links == {target / "references": source.parent / "references"}
+            assert files == {target / "SKILL.md": source.read_text()}
+
+    def test_an_excluded_name_leaves_skills_without_that_folder_linked_whole(
+        self,
+        workspace: Workspace,
+    ) -> None:
+        """Test that a skill without an excluded folder keeps its whole-directory link."""
+
+        workspace = Workspace(root=workspace.root, skill_excludes=("tests",))
+        front_matter = SkillFrontMatterFactory.build()
+        source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
+        materialize_skill(source, front_matter)
+        materialize_tree(source.parent, {"tests": "a file, not a folder\n"})
+        outputs = generate_skills(load_context(workspace), Harness.CODEX)
+
+        assert [
+            (output.target_path, output.link_target)
+            for output in outputs
+            if isinstance(output, GeneratedLink)
+        ] == [(workspace.root / ".codex/skills/sample-skill", source.parent)]
 
     def test_a_grouped_skill_still_mirrors_at_its_slug(
         self,

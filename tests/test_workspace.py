@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_sync.utils import AgentSyncError
-from agent_sync.models.settings import Workspace
+from agent_sync.models.settings import Workspace, split_skill_excludes
 from agent_sync.workspace import delete_path, output_root, read_optional_text
 
 
@@ -61,6 +61,19 @@ class TestWorkspace:
         """Test that a directory inside the source tree but read by nothing is allowed."""
 
         assert Workspace(output_dirname=".agents/.auto_generated").output_dirname
+
+    def test_parses_comma_separated_skill_excludes(self) -> None:
+        """Test that skill excludes are trimmed, deduplicated and stripped of empty entries."""
+
+        assert split_skill_excludes(" tests, ,fixtures,tests,") == ("fixtures", "tests")
+        assert split_skill_excludes("") == ()
+
+    @pytest.mark.parametrize("skill_excludes", ["tests/cases", ".", "..", "a,..", "back\\slash"])
+    def test_rejects_skill_excludes_that_are_not_folder_names(self, skill_excludes: str) -> None:
+        """Test that each skill exclude names one folder directly inside a skill."""
+
+        with pytest.raises(ValidationError, match="plain folder names"):
+            Workspace(skill_excludes=split_skill_excludes(skill_excludes))
 
     def test_refuses_to_delete_through_a_linked_ancestor(self, tmp_path: Path) -> None:
         """Test that a link in an output path cannot reach a deletion outside the repository."""
