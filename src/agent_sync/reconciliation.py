@@ -207,7 +207,7 @@ def find_stale_paths(workspace: Workspace, manifest: Manifest) -> list[Path]:
                         directories.append(path)
 
     for registration in ARTIFACT_REGISTRY.values():
-        for harness, filenames in registration["owned_files"].items():
+        for harness, filenames in registration.owned_files.items():
             root = harness.root(output_root(workspace))
 
             stale.update(

@@ -11,7 +11,7 @@ from agent_sync.external_resources.installer import (
     locate_skill_directory,
     supplement_root_assets,
 )
-from agent_sync.models.document import SkillFrontMatter, SkillMetadataUpdate
+from agent_sync.models.document import SkillFrontMatter
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.models.settings import Workspace
 from agent_sync.skills import locate_skill_by_name
@@ -176,18 +176,12 @@ def normalize_skill_metadata(
     else:
         metadata.pop(LOCAL_SHORT_DESCRIPTION_KEY, None)
 
-    updates = SkillMetadataUpdate(name=skill.local_name, metadata=metadata)
-
-    if short_description is not None:
-        updates["short_description"] = short_description
-
-    document.write_text(
-        render_front_matter(
-            front_matter.model_copy(update=updates),
-            body,
-        ),
-        encoding="utf-8",
+    local_summary = {} if short_description is None else {"short_description": short_description}
+    updated = front_matter.model_copy(
+        update={"name": skill.local_name, "metadata": metadata, **local_summary}
     )
+
+    document.write_text(render_front_matter(updated, body), encoding="utf-8")
 
     harness_metadata = installed / "agents"
 

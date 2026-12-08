@@ -26,7 +26,7 @@ def update_external_directory(workspace: Workspace, resource: ExternalDirectory,
         raise RuntimeError(f"Resource directory has an unsafe parent: {destination}")
 
     marker = DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path)
-    marker_text = json.dumps(marker, indent=2) + "\n"
+    marker_text = json.dumps(marker.model_dump(), indent=2) + "\n"
 
     if destination.is_symlink():
         raise RuntimeError(f"Resource directory is a link: {destination}")

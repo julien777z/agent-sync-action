@@ -176,7 +176,10 @@ class TestExternalResources:
         local_note = destination / "notes.md"
         materialize_tree(destination, {"notes.md": "local"})
         marker_content = (
-            json.dumps(DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path), indent=2)
+            json.dumps(
+                DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path).model_dump(),
+                indent=2,
+            )
             + "\n"
         )
         outside_marker = tmp_path / "matching-source.json"

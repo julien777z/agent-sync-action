@@ -1,7 +1,5 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypedDict
-
 from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
@@ -74,8 +72,10 @@ class GenerationContext(BaseModel):
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
 
 
-class ArtifactRegistration(TypedDict):
+class ArtifactRegistration(BaseModel):
     """Describe generation and ownership for one artifact kind."""
+
+    model_config = ConfigDict(frozen=True)
 
     owned_directory: str | None
     owned_files: dict[Harness, tuple[str, ...]]

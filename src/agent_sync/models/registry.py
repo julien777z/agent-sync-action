@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Annotated, Literal, Self, TypedDict
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -110,8 +110,10 @@ class ExternalDirectory(BaseModel):
         return value
 
 
-class DirectorySourceMarker(TypedDict):
+class DirectorySourceMarker(BaseModel):
     """Identify the upstream directory that owns one vendored reference collection."""
+
+    model_config = ConfigDict(frozen=True)
 
     repo: str
     source_path: str

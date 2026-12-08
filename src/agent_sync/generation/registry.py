@@ -95,7 +95,7 @@ def generate_manifest(context: GenerationContext) -> Manifest:
     harness_outputs = [
         output
         for registration in ARTIFACT_REGISTRY.values()
-        for harness, handler in registration["handlers"].items()
+        for harness, handler in registration.handlers.items()
         for output in handler(context, harness)
     ]
 
@@ -108,7 +108,7 @@ def owned_harness_directories() -> tuple[tuple[Harness, str], ...]:
     return tuple(
         (harness, directory)
         for registration in ARTIFACT_REGISTRY.values()
-        for directory in (registration["owned_directory"],)
+        for directory in (registration.owned_directory,)
         if directory is not None
-        for harness in registration["handlers"]
+        for harness in registration.handlers
     )
