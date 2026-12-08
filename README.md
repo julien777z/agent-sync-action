@@ -110,6 +110,14 @@ anything else is a grouping folder and is searched for skills. The folders never
 each skill still mirrors to `skills/<name>`, so its name stays unique across the whole tree and a
 grouping folder cannot namespace two skills apart.
 
+A grouping folder can be a symlink to another tree of skills, such as
+`.agents/skills/shared -> ../../shared-checkout/.agents/skills`. Every skill inside it mirrors like a
+local one, and a linked folder holding no skill is skipped. A link that resolves to a folder
+already being searched, or to one enclosing it, is rejected. When a skill name is found more than
+once and at least one copy sits inside a linked folder, every copy of that name is left out with a
+warning naming each path, and the remaining skills still mirror. A name defined twice outside
+linked folders is an error.
+
 ## Inputs
 
 | Input | Default | Purpose |
