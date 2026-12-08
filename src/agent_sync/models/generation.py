@@ -52,6 +52,15 @@ class HookSource(BaseModel):
     executable: bool
 
 
+class RuleMirrorFormat(BaseModel):
+    """Describe how one harness names and scopes its native rule files."""
+
+    model_config = ConfigDict(frozen=True)
+
+    extension: str
+    scope_key: str
+
+
 class GenerationContext(BaseModel):
     """Hold all immutable inputs for one generation run."""
 
@@ -62,11 +71,9 @@ class GenerationContext(BaseModel):
     skills: tuple[SkillSource, ...]
     agents: tuple[AgentSource, ...]
     rules: tuple[RuleSource, ...]
-    global_instructions: str = ""
-    project_instructions: str = ""
     hooks: tuple[HookSource, ...]
     hook_config: HooksConfig | None = None
-    instructions: str = ""
+    instructions: str
 
 
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]

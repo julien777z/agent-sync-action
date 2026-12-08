@@ -1,0 +1,67 @@
+from typing import Final
+
+from agent_sync.document import render_front_matter
+from agent_sync.generation.notice import GENERATED_FILE_NOTICE
+from agent_sync.models.document import FrontMatterValues
+from agent_sync.models.generation import GenerationContext, RuleMirrorFormat
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.utils import ensure_trailing_newline
+from agent_sync.workspace import output_root
+
+RULE_MIRROR_FORMATS: Final[dict[Harness, RuleMirrorFormat]] = {
+    Harness.CLAUDE_CODE: RuleMirrorFormat(extension=".md", scope_key="paths"),
+    Harness.CURSOR: RuleMirrorFormat(extension=".mdc", scope_key="globs"),
+}
+
+
+def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
+    """Render each scoped canonical rule in one harness's native rule format."""
+
+    rule_format = RULE_MIRROR_FORMATS[harness]
+    rules_dir = harness.root(output_root(context.workspace)) / "rules"
+    outputs: list[GeneratedOutput] = []
+
+    for source in context.rules:
+        if not source.body or source.front_matter.always_apply:
+            continue
+
+        values = FrontMatterValues.model_validate(
+            source.front_matter.model_dump(by_alias=True, exclude_none=True, exclude={"paths", "name"})
+        ).root
+
+        if source.front_matter.paths is not None:
+            values[rule_format.scope_key] = [*source.front_matter.scope_patterns]
+
+        outputs.append(
+            GeneratedFile(
+                target_path=rules_dir / f"{source.slug}{rule_format.extension}",
+                content=render_front_matter(values, f"<!-- {GENERATED_FILE_NOTICE} -->\n\n{source.body}"),
+                artifact=ArtifactKind.RULE,
+                source_path=source.path,
+                harness=harness,
+            )
+        )
+
+    return outputs
+
+
+def generate_codex_rules(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
+    """Generate Codex Starlark rule files from canonical rules that define them."""
+
+    rules_dir = harness.root(output_root(context.workspace)) / "rules"
+
+    return [
+        GeneratedFile(
+            target_path=rules_dir / f"{source.slug}.rules",
+            content=ensure_trailing_newline(
+                f"# {GENERATED_FILE_NOTICE}\n"
+                f"# Source: {source.path.relative_to(context.workspace.root).as_posix()}\n"
+                f"{source.front_matter.starlark.strip()}"
+            ),
+            artifact=ArtifactKind.RULE,
+            source_path=source.path,
+            harness=harness,
+        )
+        for source in context.rules
+        if source.front_matter.starlark and source.front_matter.starlark.strip()
+    ]

@@ -4,11 +4,8 @@ from agent_sync.document import parse_markdown
 from agent_sync.models.document import FrontMatterValues
 from agent_sync.generation.agents import generate_agents
 from agent_sync.generation.hooks import generate_hook_files
-from agent_sync.generation.rule import (
-    generate_codex_rules,
-    generate_rule_mirrors,
-    generate_shared_rule_outputs,
-)
+from agent_sync.generation.instructions import generate_instructions
+from agent_sync.generation.rules import generate_codex_rules, generate_rule_mirrors
 from agent_sync.models.output import ArtifactKind, GeneratedFile, Harness
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir, models_dir, settings_dir
@@ -72,7 +69,7 @@ class TestDocumentGeneration:
         original = source.read_text()
         context = load_context(workspace)
         outputs = [
-            *generate_shared_rule_outputs(context),
+            *generate_instructions(context),
             *generate_rule_mirrors(context, Harness.CLAUDE_CODE),
             *generate_rule_mirrors(context, Harness.CURSOR),
         ]
@@ -112,7 +109,7 @@ class TestDocumentGeneration:
             "# Source: .agents/rules/git.md\n"
         )
         assert 'allow_rule(prefix_rule = ["git", "status"])' in outputs[0].content
-        shared_outputs = generate_shared_rule_outputs(context)
+        shared_outputs = generate_instructions(context)
 
         assert not shared_outputs
         assert not generate_rule_mirrors(context, Harness.CLAUDE_CODE)
@@ -183,7 +180,7 @@ class TestDocumentGeneration:
         context = load_context(workspace)
         instructions = next(
             output
-            for output in generate_shared_rule_outputs(context)
+            for output in generate_instructions(context)
             if isinstance(output, GeneratedFile) and output.artifact is ArtifactKind.INSTRUCTIONS
         )
 

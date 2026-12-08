@@ -9,20 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Harness(StrEnum):
     """Identify a generated harness layout."""
 
-    rule_extension: str
-
-    CLAUDE_CODE = ("claude", ".md")
-    CURSOR = ("cursor", ".mdc")
-    CODEX = ("codex", ".rules")
-
-    def __new__(cls, name: str, rule_extension: str) -> "Harness":
-        """Store each harness's rule extension with its enum member."""
-
-        member = str.__new__(cls, name)
-        member._value_ = name
-        member.rule_extension = rule_extension
-
-        return member
+    CLAUDE_CODE = "claude"
+    CURSOR = "cursor"
+    CODEX = "codex"
 
     @property
     def directory(self) -> str:

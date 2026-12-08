@@ -5,6 +5,7 @@ from shlex import shlex
 from pydantic import BaseModel
 
 from agent_sync.document import parse_markdown
+from agent_sync.generation.instructions import render_instructions
 from agent_sync.models.document import (
     AgentFrontMatter,
     RuleFrontMatter,
@@ -33,17 +34,23 @@ def load_generation_context(
     """Read and validate every generation source once."""
 
     hooks, hook_config = load_hooks(workspace)
+    rules = load_rules(workspace)
+    instructions = render_instructions(
+        workspace,
+        rules,
+        load_root_instructions(workspace, "global.md"),
+        load_root_instructions(workspace, "project.md"),
+    )
 
     return GenerationContext(
         workspace=workspace,
         source_config=source_config,
         skills=tuple(load_skills(workspace)),
         agents=tuple(load_agents(workspace)),
-        rules=tuple(load_rules(workspace)),
-        global_instructions=load_root_instructions(workspace, "global.md"),
-        project_instructions=load_root_instructions(workspace, "project.md"),
+        rules=tuple(rules),
         hooks=tuple(hooks),
         hook_config=hook_config,
+        instructions=instructions,
     )
 
 

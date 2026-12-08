@@ -2,23 +2,15 @@ from typing import Final
 
 from agent_sync.generation.agents import generate_agents
 from agent_sync.generation.hooks import generate_codex_hooks, generate_cursor_hooks, generate_hook_files
-from agent_sync.generation.rule import (
-    generate_codex_rules,
-    generate_rule_mirrors,
-    generate_shared_rule_outputs,
-)
+from agent_sync.generation.instructions import generate_instructions
+from agent_sync.generation.rules import RULE_MIRROR_FORMATS, generate_codex_rules, generate_rule_mirrors
 from agent_sync.generation.setting import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
 from agent_sync.generation.skills import generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
-from agent_sync.models.output import (
-    ArtifactKind,
-    GeneratedFile,
-    Manifest,
-    Harness,
-)
+from agent_sync.models.output import ArtifactKind, Harness, Manifest
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
@@ -42,8 +34,7 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
         owned_directory="rules",
         owned_files={},
         handlers={
-            Harness.CLAUDE_CODE: generate_rule_mirrors,
-            Harness.CURSOR: generate_rule_mirrors,
+            **{harness: generate_rule_mirrors for harness in RULE_MIRROR_FORMATS},
             Harness.CODEX: generate_codex_rules,
         },
     ),
@@ -76,20 +67,6 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
 def generate_manifest(context: GenerationContext) -> Manifest:
     """Generate the complete desired harness-output manifest from one run's loaded sources."""
 
-    shared_outputs = generate_shared_rule_outputs(context)
-
-    instructions = next(
-        (
-            output
-            for output in shared_outputs
-            if isinstance(output, GeneratedFile) and output.artifact is ArtifactKind.INSTRUCTIONS
-        ),
-        None,
-    )
-
-    if instructions is not None:
-        context = context.model_copy(update={"instructions": instructions.content})
-
     harness_outputs = [
         output
         for registration in ARTIFACT_REGISTRY.values()
@@ -97,7 +74,7 @@ def generate_manifest(context: GenerationContext) -> Manifest:
         for output in handler(context, harness)
     ]
 
-    return Manifest(outputs=[*shared_outputs, *harness_outputs])
+    return Manifest(outputs=[*generate_instructions(context), *harness_outputs])
 
 
 def owned_harness_directories() -> tuple[tuple[Harness, str], ...]:
