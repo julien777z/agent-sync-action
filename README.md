@@ -119,6 +119,7 @@ grouping folder cannot namespace two skills apart.
 | `mode` | `commit` | Persist changes with `commit` or `pull-request`. |
 | `agents-dir` | `.agents` | Agent configuration source directory. |
 | `output-dir` | *(root)* | Directory holding the generated harness trees. |
+| `skill-excludes` | *(none)* | Comma-separated folder names directly inside a skill that skill mirrors leave out. |
 | `dry-run` | `false` | Report differences without writing or committing; mirror drift fails the run, external-skill differences are informational. |
 
 ## Options
@@ -132,6 +133,19 @@ accepts, so you never write a per-harness block.
 The generated `.claude/`, `.cursor/`, and `.codex/` trees land at the repository root, where each
 harness looks. Point `output-dir` at a directory to gather them below it instead. `AGENTS.md`
 stays at the repository root, and the workflow commits it alongside `.agents/`.
+
+### Skill Excludes
+
+A skill mirror links the whole skill directory by default. List folder names in
+`skill-excludes`, such as `tests,fixtures`, to keep those folders out of every harness's skill
+mirror. A skill holding one is mirrored as a directory linking each of its other entries, with a
+copy of `SKILL.md` so every harness discovers it; skills without one keep the whole-directory link.
+
+```yaml
+- uses: julien777z/agent-sync-action@v0
+  with:
+    skill-excludes: tests
+```
 
 ### Root Instructions
 
@@ -168,7 +182,7 @@ alwaysApply: false
 ### Explicit Invocation
 
 A skill can be offered when a model finds it useful. Set `disable-model-invocation: true` for one
-that should run only after a user invokes it. Agent Sync links the same `SKILL.md` to each harness;
+that should run only after a user invokes it. Agent Sync mirrors the same `SKILL.md` to each harness;
 the skill must also state its direct-invocation rule in its instructions.
 
 ```markdown
@@ -339,7 +353,8 @@ poetry run python -m agent_sync mirror-harnesses --root .
 poetry run pytest -q
 ```
 
-Both commands take `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes `--output-dir`.
+Both commands take `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes `--output-dir`
+and `--skill-excludes`.
 
 ## Versioning
 

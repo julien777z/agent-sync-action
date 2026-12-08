@@ -78,6 +78,12 @@ class TestAction:
                 ),
                 "default": "",
             },
+            "skill-excludes": {
+                "description": (
+                    "Comma-separated folder names directly inside a skill that generated skill mirrors leave out."
+                ),
+                "default": "",
+            },
             "dry-run": {
                 "description": (
                     "Report changes without writing; harness mirror drift fails while external updates "
@@ -101,6 +107,10 @@ class TestAction:
         assert mirror_steps
         assert all('--output-dir "$OUTPUT_DIR"' in step["run"] for step in mirror_steps)
         assert all(step.get("env", {}).get("OUTPUT_DIR") for step in mirror_steps)
+        assert all(
+            step.get("env", {}).get("AGENT_SYNC_SKILL_EXCLUDES") == "${{ inputs.skill-excludes }}"
+            for step in mirror_steps
+        )
         assert "AGENT_SYNC_GENERATE_AGENTS_MD" not in action_text
         assert '--output-dir "$OUTPUT_DIR"' in action_text
 

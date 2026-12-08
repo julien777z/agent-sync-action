@@ -84,6 +84,12 @@ class SourceConfig(BaseModel):
     model_overrides: dict[str, AgentModelOverride]
 
 
+def split_skill_excludes(value: str) -> tuple[str, ...]:
+    """Split a comma-separated list of skill folder names, trimming and dropping empty entries."""
+
+    return tuple(sorted({name for entry in value.split(",") if (name := entry.strip())}))
+
+
 class Workspace(BaseModel):
     """Describe one repository and its canonical agent source directory."""
 
@@ -92,6 +98,19 @@ class Workspace(BaseModel):
     root: Path = Field(default_factory=Path.cwd)
     agents_dirname: str = ".agents"
     output_dirname: str = ""
+    skill_excludes: tuple[str, ...] = ()
+
+    @field_validator("skill_excludes")
+    @classmethod
+    def validate_skill_excludes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Require each excluded entry to name one folder directly inside a skill."""
+
+        invalid = [name for name in value if name in {"", ".", ".."} or "/" in name or "\\" in name]
+
+        if invalid:
+            raise ValueError(f"Skill excludes must be plain folder names: {invalid}")
+
+        return value
 
     @field_validator("output_dirname")
     @classmethod

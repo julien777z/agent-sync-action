@@ -16,6 +16,9 @@ from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir
 from tests.factories import (
     RuleFrontMatterFactory,
+    SkillFrontMatterFactory,
+    materialize_skill,
+    materialize_tree,
     materialize_every_source_kind,
     materialize_rule,
 )
@@ -368,3 +371,53 @@ class TestReconciliation:
         apply_plan(workspace, plan)
 
         assert target.stat().st_mode & 0o111
+
+    def test_skill_mirror_switches_form_both_ways_when_an_exclude_appears(
+        self,
+        workspace: Workspace,
+    ) -> None:
+        """Test that a skill mirror moves between a whole link and per-entry links, each rerun clean."""
+
+        skill = agents_dir(workspace) / "skills/sample"
+        materialize_skill(skill / "SKILL.md", SkillFrontMatterFactory.build(name="sample"))
+        materialize_tree(skill, {"references/guide.md": "guide\n"})
+        excluding = Workspace(root=workspace.root, skill_excludes=("tests",))
+        mirrors = [harness.root(workspace.root) / "skills/sample" for harness in Harness]
+
+        assert mirror_harnesses(excluding, dry_run=False) is False
+        assert all(os.readlink(mirror) == "../../.agents/skills/sample" for mirror in mirrors)
+
+        materialize_tree(skill, {"tests/case.md": "answer\n"})
+
+        assert mirror_harnesses(excluding, dry_run=True) is True
+        assert mirror_harnesses(excluding, dry_run=False) is False
+        assert mirror_harnesses(excluding, dry_run=True) is False
+
+        for mirror in mirrors:
+            assert mirror.is_dir() and not mirror.is_symlink()
+            assert sorted(path.name for path in mirror.iterdir()) == ["SKILL.md", "references"]
+            assert not (mirror / "SKILL.md").is_symlink()
+            assert os.readlink(mirror / "references") == "../../../.agents/skills/sample/references"
+
+        assert mirror_harnesses(workspace, dry_run=True) is True
+        assert mirror_harnesses(workspace, dry_run=False) is False
+        assert mirror_harnesses(workspace, dry_run=True) is False
+        assert all(os.readlink(mirror) == "../../.agents/skills/sample" for mirror in mirrors)
+
+    def test_skill_md_copy_drift_is_detected(self, workspace: Workspace) -> None:
+        """Test that a dry run reports a SKILL.md copy that no longer matches its source."""
+
+        skill = agents_dir(workspace) / "skills/sample"
+        materialize_skill(skill / "SKILL.md", SkillFrontMatterFactory.build(name="sample"))
+        materialize_tree(skill, {"tests/case.md": "answer\n"})
+        excluding = Workspace(root=workspace.root, skill_excludes=("tests",))
+
+        assert mirror_harnesses(excluding, dry_run=False) is False
+
+        materialize_skill(skill / "SKILL.md", SkillFrontMatterFactory.build(name="sample"), body="Changed.")
+
+        assert mirror_harnesses(excluding, dry_run=True) is True
+        assert mirror_harnesses(excluding, dry_run=False) is False
+        assert (workspace.root / ".codex/skills/sample/SKILL.md").read_text() == (
+            skill / "SKILL.md"
+        ).read_text()

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources.sync import sync_external_resources
-from agent_sync.models.settings import Workspace
+from agent_sync.models.settings import Workspace, split_skill_excludes
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 
@@ -44,7 +44,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
 
     commands = parser.add_subparsers(dest="command", required=True)
-    parser.set_defaults(output_dir=None)
+    parser.set_defaults(output_dir=None, skill_excludes=None)
 
     mirror_parser = commands.add_parser(
         "mirror-harnesses",
@@ -58,6 +58,15 @@ def create_parser() -> argparse.ArgumentParser:
         help=(
             "Directory that holds generated harness trees, relative to the root "
             "(default: $AGENT_SYNC_OUTPUT_DIR or the root itself)."
+        ),
+    )
+
+    mirror_parser.add_argument(
+        "--skill-excludes",
+        default=None,
+        help=(
+            "Comma-separated folder names directly inside a skill that skill mirrors leave out "
+            "(default: $AGENT_SYNC_SKILL_EXCLUDES or none)."
         ),
     )
 
@@ -81,6 +90,7 @@ if __name__ == "__main__":
             root=Path(parsed.root or config.root or Path.cwd()).resolve(),
             agents_dirname=parsed.agents_dir or config.agents_dir,
             output_dirname=parsed.output_dir or config.output_dir,
+            skill_excludes=split_skill_excludes(parsed.skill_excludes or config.skill_excludes),
         )
 
         if parsed.command == "mirror-harnesses":

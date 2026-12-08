@@ -7,7 +7,7 @@ from agent_sync.config import ActionConfig
 from agent_sync.external_resources import sync
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir, settings_dir
-from tests.factories import run_cli
+from tests.factories import SkillFrontMatterFactory, materialize_skill, materialize_tree, run_cli
 
 
 class TestCli:
@@ -36,6 +36,35 @@ class TestCli:
 
         assert run_cli([*command, "--output-dir", "chosen"]).returncode == 0
         assert (workspace.root / "chosen/.codex/config.toml").exists()
+
+    def test_cli_skill_excludes_overrides_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace
+    ) -> None:
+        """Test that the CLI selects its skill excludes before the environment default."""
+
+        monkeypatch.setenv("AGENT_SYNC_SKILL_EXCLUDES", "fixtures")
+        skill = agents_dir(workspace) / "skills/sample"
+        materialize_skill(skill / "SKILL.md", SkillFrontMatterFactory.build(name="sample"))
+        materialize_tree(skill, {"tests/case.md": "answer\n", "fixtures/data.md": "data\n"})
+        command = ["mirror-harnesses", "--root", str(workspace.root)]
+        mirror = workspace.root / ".claude/skills/sample"
+
+        assert run_cli(command).returncode == 0
+        assert sorted(path.name for path in mirror.iterdir()) == ["SKILL.md", "tests"]
+
+        assert run_cli([*command, "--skill-excludes", "tests"]).returncode == 0
+        assert sorted(path.name for path in mirror.iterdir()) == ["SKILL.md", "fixtures"]
+        assert run_cli([*command, "--skill-excludes", "tests", "--dry-run"]).returncode == 0
+
+    def test_cli_rejects_an_invalid_skill_exclude(self, workspace: Workspace) -> None:
+        """Test that an exclude naming a nested path stops the run."""
+
+        result = run_cli(
+            ["mirror-harnesses", "--root", str(workspace.root), "--skill-excludes", "tests/cases"]
+        )
+
+        assert result.returncode == 2
+        assert "plain folder names" in result.stderr
 
     def test_vendor_command_accepts_an_absent_registry(self, workspace: Workspace) -> None:
         """Test that the vendor command treats an absent registry as a clean no-op."""
