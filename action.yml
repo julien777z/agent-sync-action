@@ -25,6 +25,9 @@ inputs:
   output-dir:
     description: Directory holding generated harness trees, relative to the repository root; empty writes them at the root.
     default: ""
+  skill-excludes:
+    description: Comma-separated folder names directly inside a skill that generated skill mirrors leave out.
+    default: ""
   dry-run:
     description: Report changes without writing; harness mirror drift fails while external updates remain informational.
     default: "false"
@@ -83,6 +86,7 @@ runs:
       env:
         AGENTS_DIR: ${{ inputs.agents-dir }}
         OUTPUT_DIR: ${{ inputs.output-dir }}
+        AGENT_SYNC_SKILL_EXCLUDES: ${{ inputs.skill-excludes }}
       run: python -m agent_sync mirror-harnesses --root . --agents-dir "$AGENTS_DIR" --output-dir "$OUTPUT_DIR" ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
 
     - name: Persist changes
@@ -94,6 +98,7 @@ runs:
         MODE: ${{ inputs.mode }}
         AGENTS_DIR: ${{ inputs.agents-dir }}
         OUTPUT_DIR: ${{ inputs.output-dir }}
+        AGENT_SYNC_SKILL_EXCLUDES: ${{ inputs.skill-excludes }}
         REF_NAME: ${{ github.ref_name }}
       run: >-
         python "$GITHUB_ACTION_PATH/.github/scripts/persist_changes.py"
@@ -106,4 +111,5 @@ runs:
       env:
         AGENTS_DIR: ${{ inputs.agents-dir }}
         OUTPUT_DIR: ${{ inputs.output-dir }}
+        AGENT_SYNC_SKILL_EXCLUDES: ${{ inputs.skill-excludes }}
       run: python -m agent_sync mirror-harnesses --root . --agents-dir "$AGENTS_DIR" --output-dir "$OUTPUT_DIR" --dry-run
