@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from agent_sync.generation.setting import generate_claude_code_settings
+from agent_sync.generation.settings import generate_claude_code_settings
 from agent_sync.models.output import GeneratedFile, Harness
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.models.settings import Workspace
