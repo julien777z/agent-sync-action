@@ -6,6 +6,7 @@ from shlex import join
 import pytest
 
 from agent_sync.generation.hook_command import shared_hook_command
+from agent_sync.generation.hook_runtime import DIALECTS
 from agent_sync.models.hooks import HookEvent
 from agent_sync.models.output import Harness
 from agent_sync.models.settings import Workspace
@@ -121,13 +122,13 @@ def test_generated_commands_run_the_shared_hook_contract(
     )
     mirror_harnesses(workspace, dry_run=False)
 
-    for harness, relative in (
-        ("claude", ".claude/settings.json"),
-        ("codex", ".codex/hooks.json"),
-        ("cursor", ".cursor/hooks.json"),
+    for harness, registration_file in (
+        (Harness.CLAUDE_CODE, "settings.json"),
+        (Harness.CODEX, "hooks.json"),
+        (Harness.CURSOR, "hooks.json"),
     ):
-        registration = json.loads((workspace.root / relative).read_text())
-        if harness == "cursor":
+        registration = json.loads((harness.root(workspace.root) / registration_file).read_text())
+        if harness is Harness.CURSOR:
             command = registration["hooks"][cursor_event][0]["command"]
             payload = common | cursor | {"conversation_id": "test-session", "session_id": "decoy"}
             expected = cursor_output
@@ -164,7 +165,7 @@ def test_generated_commands_run_the_shared_hook_contract(
         if "decision" in response:
             assert response["decision"] in actions
         assert observed.pop("agent_sync") == {
-            "harness": harness,
+            "harness": harness.value,
             "project_dir": str(workspace.root.resolve()),
             "edited_files": [],
         }
@@ -276,7 +277,9 @@ def test_pre_compact_block_uses_the_native_decision(harness: Harness, expected: 
             {"tool_name": "Write", "tool_input": {"file_path": "../notes.txt"}, "tool_output": "Saved."},
             ["notes.txt"],
         ),
+        (Harness.CLAUDE_CODE, {"tool_name": "Edit", "tool_input": "not an object"}, []),
     ],
+    ids=["claude-edit", "codex-patch", "cursor-write", "input-not-an-object"],
 )
 def test_post_tool_hook_reports_edited_files(
     tmp_path: Path, harness: Harness, payload: dict[str, object], expected_paths: list[str]
@@ -304,3 +307,9 @@ def test_post_tool_hook_reports_edited_files(
         capture_output=True,
         text=True,
     )
+
+
+def test_every_harness_has_one_runtime_dialect() -> None:
+    """Each generated harness has exactly one translation of the shared hook protocol."""
+
+    assert set(DIALECTS) == {harness.value for harness in Harness}

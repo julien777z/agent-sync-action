@@ -1,18 +1,20 @@
-"""Runtime embedded in generated hook commands. Keep it usable with Python 3.9."""
-
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 from json import dumps, load, loads
 from os.path import normpath
 from pathlib import Path
 from subprocess import PIPE, run
 from sys import argv, exit, stderr, stdin, stdout
-from typing import TypedDict, cast
+from typing import Final, cast
 
-CONTEXT_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"}
-STOP_EVENTS = {"Stop", "SubagentStop"}
-GATING_EVENTS = {"PreToolUse", "UserPromptSubmit"}
-EVENT_FIELDS = {
+CONTEXT_EVENTS: Final[frozenset[str]] = frozenset(
+    {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"}
+)
+
+STOP_EVENTS: Final[frozenset[str]] = frozenset({"Stop", "SubagentStop"})
+GATING_EVENTS: Final[frozenset[str]] = frozenset({"PreToolUse", "UserPromptSubmit"})
+EVENT_FIELDS: Final[dict[str, tuple[str, ...]]] = {
     "SessionStart": ("source",),
     "SessionEnd": ("reason",),
     "UserPromptSubmit": ("prompt",),
@@ -23,186 +25,341 @@ EVENT_FIELDS = {
     "Stop": ("stop_hook_active",),
 }
 
-
-def capabilities(harness: str, event: str, tool: object) -> set[str]:
-    """List the actions the generated command can apply at this event."""
-
-    actions: set[str] = set()
-    if event in CONTEXT_EVENTS and not (harness == "cursor" and event in {"PreToolUse", "UserPromptSubmit"}):
-        actions.add("additional_context")
-    if event in STOP_EVENTS or event in GATING_EVENTS:
-        actions.add("block")
-    if event == "PreToolUse" and harness == "claude" and tool != "SubagentHandback":
-        actions.add("ask")
-    if event == "PreCompact":
-        if harness != "claude":
-            actions.add("user_message")
-        if harness != "cursor":
-            actions.add("block")
-    return actions
+FILE_EDIT_TOOLS: Final[tuple[str, ...]] = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+RESPONSE_FIELDS: Final[frozenset[str]] = frozenset(
+    {"decision", "reason", "additional_context", "user_message"}
+)
 
 
-class HookMetadata(TypedDict):
-    """Describe portable repository and file context."""
+@dataclass(frozen=True)
+class HookMetadata:
+    """Hold the repository and file context every harness's handler receives."""
 
     harness: str
     project_dir: str
     edited_files: list[str]
 
 
-class EditInput(TypedDict, total=False):
-    """Describe native edit fields the runtime can interpret."""
+@dataclass(frozen=True)
+class SharedResponse:
+    """Hold a handler's validated shared response."""
 
-    file_path: object
-    notebook_path: object
-    command: object
-
-
-class HookResponse(TypedDict, total=False):
-    """Describe the supported shared response fields."""
-
-    decision: object
-    reason: object
-    additional_context: object
-    user_message: object
+    decision: str | None = None
+    reason: str = ""
+    additional_context: str | None = None
+    user_message: str | None = None
 
 
-def edited_files(tool: object, raw_input: object, cwd: Path) -> list[str]:
-    """Return paths reported by recognized successful edit tools."""
+def required_text(value: object, message: str) -> str:
+    """Return nonblank text or reject the value."""
 
-    fields = EditInput(**cast(EditInput, raw_input))
-    candidates: list[object]
-    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(message)
+
+    return value
+
+
+def parse_response(text: str, actions: set[str]) -> SharedResponse:
+    """Validate a handler's shared response against the actions this event supports."""
+
+    parsed: object = loads(text)
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a shared hook response object")
+
+    fields = cast("dict[str, object]", parsed)
+
+    if fields.keys() - RESPONSE_FIELDS:
+        raise ValueError("Unknown shared hook response field")
+
+    decision = None
+    reason = ""
+
+    if "decision" in fields or "reason" in fields:
+        decision = fields.get("decision")
+
+        if decision not in ("ask", "block") or decision not in actions:
+            raise ValueError("Unsupported hook decision")
+
+        reason = required_text(fields.get("reason"), "Expected a nonblank decision reason")
+
+    messages: dict[str, str] = {}
+
+    for field in ("additional_context", "user_message"):
+        if field in fields:
+            if field not in actions:
+                raise ValueError(f"Unsupported {field} response")
+
+            messages[field] = required_text(fields[field], f"Expected nonblank {field} text")
+
+    return SharedResponse(decision=decision, reason=reason, **messages)
+
+
+def edited_files(tool: object, tool_input: object, cwd: Path) -> list[str]:
+    """Return the absolute paths a recognized edit tool reports."""
+
+    if not isinstance(tool_input, dict):
+        return []
+
+    fields = cast("dict[str, object]", tool_input)
+    candidates: list[object] = []
+
+    if tool in FILE_EDIT_TOOLS:
         candidates = [fields.get("file_path"), fields.get("notebook_path")]
     elif tool == "apply_patch" and isinstance(patch := fields.get("command"), str):
-        candidates = []
         for line in patch.splitlines():
             header, _, path = line.partition(": ")
+
             if header in ("*** Add File", "*** Update File"):
                 candidates.append(path)
             elif header == "*** Move to" and candidates:
                 candidates[-1] = path
-    else:
-        return []
 
     return list(dict.fromkeys(normpath(cwd / path) for path in candidates if isinstance(path, str) and path))
 
 
-def hook_metadata(harness: str, event: str, raw: dict[str, object]) -> HookMetadata:
-    """Extract context available across harnesses from a native event."""
+def hook_metadata(harness: str, event: str, native: dict[str, object]) -> HookMetadata:
+    """Extract the project directory and edited files from a native event."""
 
-    native_cwd = raw.get("cwd")
+    native_cwd = native.get("cwd")
     cwd = Path(native_cwd).absolute() if isinstance(native_cwd, str) and native_cwd else Path.cwd()
     project = next((path for path in (cwd, *cwd.parents) if (path / ".git").exists()), cwd)
-    tool_input = raw.get("tool_input")
     files = (
-        edited_files(raw.get("tool_name"), tool_input, cwd)
-        if event == "PostToolUse" and tool_input is not None
-        else []
+        edited_files(native.get("tool_name"), native.get("tool_input"), cwd) if event == "PostToolUse" else []
     )
 
     return HookMetadata(harness=harness, project_dir=str(project), edited_files=files)
 
 
-def required_text(value: object, message: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(message)
-    return value
+def shared_capabilities(event: str) -> set[str]:
+    """Return the actions every harness supports at an event."""
+
+    actions: set[str] = set()
+
+    if event in CONTEXT_EVENTS:
+        actions.add("additional_context")
+
+    if event in STOP_EVENTS or event in GATING_EVENTS:
+        actions.add("block")
+
+    return actions
 
 
-def canonical_input(
-    harness: str, event: str, raw: dict[str, object], actions: set[str]
-) -> dict[str, object] | None:
-    """Translate native input to the fields of the shared event."""
+class Dialect:
+    """Translate the shared protocol to and from one harness's native hook format."""
 
-    cursor = harness == "cursor"
-    if cursor and event in STOP_EVENTS:
-        if raw.get("status") in ("aborted", "error"):
-            return None
-        if raw.get("status") != "completed":
-            raise ValueError("Expected a Cursor completion status")
-        count = raw.get("loop_count")
-        if type(count) is not int or count < 0:
-            raise ValueError("Expected a nonnegative Cursor loop count")
-        raw["stop_hook_active"] = count > 0
+    name = ""
+    session_field = "session_id"
 
-    if cursor and event == "SubagentStop":
-        raw["agent_type"] = raw.get("subagent_type")
-    if cursor and event in {"PreToolUse", "PostToolUse"} and raw.get("tool_name") == "Shell":
-        raw["tool_name"] = "Bash"
-    if cursor and event == "PostToolUse":
-        output = raw.get("tool_output")
-        if not isinstance(output, str):
-            raise ValueError("Expected Cursor tool output text")
-        try:
-            raw["tool_response"] = loads(output)
-        except ValueError:
-            raw["tool_response"] = output
+    def capabilities(self, event: str, tool: object) -> set[str]:
+        """List the actions this harness enforces at an event."""
 
-    session_key = "conversation_id" if cursor else "session_id"
-    session = required_text(raw.get(session_key), "Expected a session identifier")
+        return shared_capabilities(event)
+
+    def normalize_input(self, event: str, native: dict[str, object]) -> bool:
+        """Rewrite native fields to their shared names; return False when the event needs no handler."""
+
+        return True
+
+    def render(self, event: str, response: SharedResponse) -> dict[str, object]:
+        """Render a validated shared response in this harness's native output format."""
+
+        raise NotImplementedError
+
+
+class HookSpecificOutputDialect(Dialect):
+    """Translate the shared protocol for harnesses using Claude Code's hook output format."""
+
+    def block_output(self, event: str, reason: str) -> tuple[dict[str, object], dict[str, object]]:
+        """Return the top-level and hook-specific fields that block at an event."""
+
+        if event == "PreToolUse":
+            return {}, {"permissionDecision": "deny", "permissionDecisionReason": reason}
+
+        return {"decision": "block", "reason": reason}, {}
+
+    def render(self, event: str, response: SharedResponse) -> dict[str, object]:
+        """Render a response with Claude Code's top-level and hook-specific output fields."""
+
+        output: dict[str, object] = {}
+        specific: dict[str, object] = {}
+
+        if response.decision == "ask":
+            specific.update({"permissionDecision": "ask", "permissionDecisionReason": response.reason})
+        elif response.decision == "block":
+            output, specific = self.block_output(event, response.reason)
+
+        if response.additional_context is not None:
+            specific["additionalContext"] = response.additional_context
+
+        if response.user_message is not None:
+            output["systemMessage"] = response.user_message
+
+        if specific:
+            output["hookSpecificOutput"] = {"hookEventName": event, **specific}
+
+        return output
+
+
+class ClaudeCodeDialect(HookSpecificOutputDialect):
+    """Translate the shared protocol for Claude Code."""
+
+    name = "claude"
+
+    def capabilities(self, event: str, tool: object) -> set[str]:
+        """Add tool approval prompts, which Claude Code cannot show for a subagent handback."""
+
+        actions = shared_capabilities(event)
+
+        if event == "PreToolUse" and tool != "SubagentHandback":
+            actions.add("ask")
+
+        if event == "PreCompact":
+            actions.add("block")
+
+        return actions
+
+
+class CodexDialect(HookSpecificOutputDialect):
+    """Translate the shared protocol for Codex."""
+
+    name = "codex"
+
+    def capabilities(self, event: str, tool: object) -> set[str]:
+        """Add compaction messages and blocking."""
+
+        actions = shared_capabilities(event)
+
+        if event == "PreCompact":
+            actions.update({"user_message", "block"})
+
+        return actions
+
+    def block_output(self, event: str, reason: str) -> tuple[dict[str, object], dict[str, object]]:
+        """Stop compaction through Codex's continue control."""
+
+        if event == "PreCompact":
+            return {"continue": False, "stopReason": reason}, {}
+
+        return super().block_output(event, reason)
+
+
+class CursorDialect(Dialect):
+    """Translate the shared protocol for Cursor."""
+
+    name = "cursor"
+    session_field = "conversation_id"
+
+    def capabilities(self, event: str, tool: object) -> set[str]:
+        """Drop context Cursor ignores before a tool or prompt, and add compaction messages."""
+
+        actions = shared_capabilities(event)
+
+        if event in GATING_EVENTS:
+            actions.discard("additional_context")
+
+        if event == "PreCompact":
+            actions.add("user_message")
+
+        return actions
+
+    def normalize_input(self, event: str, native: dict[str, object]) -> bool:
+        """Rewrite Cursor's fields to their shared names; skip stops that did not complete."""
+
+        if event in STOP_EVENTS:
+            if native.get("status") in ("aborted", "error"):
+                return False
+
+            if native.get("status") != "completed":
+                raise ValueError("Expected a Cursor completion status")
+
+            count = native.get("loop_count")
+
+            if type(count) is not int or count < 0:
+                raise ValueError("Expected a nonnegative Cursor loop count")
+
+            native["stop_hook_active"] = count > 0
+
+        if event == "SubagentStop":
+            native["agent_type"] = native.get("subagent_type")
+
+        if event in ("PreToolUse", "PostToolUse") and native.get("tool_name") == "Shell":
+            native["tool_name"] = "Bash"
+
+        if event == "PostToolUse":
+            output = native.get("tool_output")
+
+            if not isinstance(output, str):
+                raise ValueError("Expected Cursor tool output text")
+
+            try:
+                native["tool_response"] = loads(output)
+            except ValueError:
+                native["tool_response"] = output
+
+        return True
+
+    def render(self, event: str, response: SharedResponse) -> dict[str, object]:
+        """Render a validated shared response in Cursor's output format."""
+
+        output: dict[str, object] = {}
+
+        if response.decision == "block":
+            if event in STOP_EVENTS:
+                output["followup_message"] = response.reason
+            elif event == "UserPromptSubmit":
+                output.update({"continue": False, "user_message": response.reason})
+            else:
+                output.update(
+                    {"permission": "deny", "agent_message": response.reason, "user_message": response.reason}
+                )
+
+        if response.additional_context is not None:
+            output["additional_context"] = response.additional_context
+
+        if response.user_message is not None:
+            output["user_message"] = response.user_message
+
+        return output
+
+
+DIALECTS: Final[dict[str, Dialect]] = {
+    dialect.name: dialect for dialect in (ClaudeCodeDialect(), CodexDialect(), CursorDialect())
+}
+
+
+def shared_input(
+    dialect: Dialect, event: str, native: dict[str, object], actions: set[str]
+) -> dict[str, object]:
+    """Build the shared event a handler reads from a normalized native event."""
+
+    session = required_text(native.get(dialect.session_field), "Expected a session identifier")
+    passthrough = ("cwd", "transcript_path", *EVENT_FIELDS[event])
+
     return {
         "hook_event_name": event,
         "session_id": session,
         "hook_capabilities": sorted(actions),
-        "agent_sync": hook_metadata(harness, event, raw),
-        **{field: raw[field] for field in ("cwd", "transcript_path", *EVENT_FIELDS[event]) if field in raw},
+        "agent_sync": asdict(hook_metadata(dialect.name, event, native)),
+        **{field: native[field] for field in passthrough if field in native},
     }
 
 
-def native_output(harness: str, event: str, response: HookResponse, actions: set[str]) -> dict[str, object]:
-    """Translate only the actions this event and harness can enforce."""
+def run_hook(dialect: Dialect, event: str, command: str) -> None:
+    """Run the configured command with the shared event and print its native response."""
 
-    cursor = harness == "cursor"
-    output: dict[str, object] = {}
-    specific: dict[str, object] = {}
-    keys = response.keys()
-    if keys - {"decision", "reason", "additional_context", "user_message"}:
-        raise ValueError("Unknown shared hook response field")
-    if keys & {"decision", "reason"}:
-        decision = response.get("decision")
-        if not isinstance(decision, str) or decision not in {"ask", "block"} or decision not in actions:
-            raise ValueError("Unsupported hook decision")
-        reason = required_text(response.get("reason"), "Expected a nonblank decision reason")
-        if decision == "ask":
-            specific.update({"permissionDecision": "ask", "permissionDecisionReason": reason})
-        elif cursor and event in STOP_EVENTS:
-            output["followup_message"] = reason
-        elif cursor and event == "UserPromptSubmit":
-            output.update({"continue": False, "user_message": reason})
-        elif cursor:
-            output.update({"permission": "deny", "agent_message": reason, "user_message": reason})
-        elif event == "PreCompact" and harness == "codex":
-            output.update({"continue": False, "stopReason": reason})
-        elif event == "PreToolUse":
-            specific.update({"permissionDecision": "deny", "permissionDecisionReason": reason})
-        else:
-            output.update({"decision": "block", "reason": reason})
+    parsed: object = load(stdin)
 
-    for field in ("additional_context", "user_message"):
-        if field not in response:
-            continue
-        if field not in actions:
-            raise ValueError(f"Unsupported {field} response")
-        message = required_text(response.get(field), f"Expected nonblank {field} text")
-        if cursor:
-            output[field] = message
-        elif field == "additional_context":
-            specific["additionalContext"] = message
-        else:
-            output["systemMessage"] = message
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a native hook event object")
 
-    if specific:
-        output["hookSpecificOutput"] = {"hookEventName": event, **specific}
-    return output
+    native = cast("dict[str, object]", parsed)
+    actions = dialect.capabilities(event, native.get("tool_name"))
 
+    if not dialect.normalize_input(event, native):
+        return
 
-def run_hook(harness: str, event: str, command: str) -> int:
-    raw = dict[str, object](**load(stdin))
-    actions = capabilities(harness, event, raw.get("tool_name"))
-    payload = canonical_input(harness, event, raw, actions)
-    if payload is None:
-        return 0
+    payload = shared_input(dialect, event, native, actions)
 
     # Only the configured command goes to the shell. Event data stays on stdin.
     result = run(
@@ -213,26 +370,28 @@ def run_hook(harness: str, event: str, command: str) -> int:
         encoding="utf-8",
         check=False,
     )
+
     if result.returncode:
         raise ValueError(f"Command exited with status {result.returncode}")
+
     if result.stdout.strip():
-        response = HookResponse(**loads(result.stdout))
-        if output := native_output(harness, event, response, actions):
+        output = dialect.render(event, parse_response(result.stdout, actions))
+
+        if output:
             stdout.write(dumps(output) + "\n")
-    return 0
 
 
 if __name__ == "__main__":
     harness, event, command = argv[1:]
+    dialect = DIALECTS[harness]
+
     try:
-        exit(run_hook(harness, event, command))
+        run_hook(dialect, event, command)
     except (ValueError, OSError, TypeError, AttributeError, RecursionError) as error:
         stderr.write(f"Shared {event} hook: {error}\n")
-        if event in GATING_EVENTS:
-            response: HookResponse = {
-                "decision": "block",
-                "reason": f"The configured {event} hook could not run.",
-            }
-            stdout.write(dumps(native_output(harness, event, response, {"block"})) + "\n")
-            exit(0)
-        exit(1)
+
+        if event not in GATING_EVENTS:
+            exit(1)
+
+        failure = SharedResponse(decision="block", reason=f"The configured {event} hook could not run.")
+        stdout.write(dumps(dialect.render(event, failure)) + "\n")
