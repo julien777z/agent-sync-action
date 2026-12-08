@@ -1,0 +1,125 @@
+import json
+from pathlib import Path
+from shlex import join
+from typing import Final
+
+from agent_sync.generation.notice import GENERATED_FILE_NOTICE
+from agent_sync.models.generation import GenerationContext
+from agent_sync.models.hooks import HookEvent, HooksConfig
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.utils import ensure_trailing_newline
+from agent_sync.workspace import agents_dir, output_root
+
+CURSOR_HOOK_EVENTS: Final[dict[HookEvent, str]] = {
+    "SessionStart": "sessionStart",
+    "SessionEnd": "sessionEnd",
+    "PreToolUse": "preToolUse",
+    "PostToolUse": "postToolUse",
+    "PreCompact": "preCompact",
+    "UserPromptSubmit": "beforeSubmitPrompt",
+    "SubagentStop": "subagentStop",
+    "Stop": "stop",
+}
+
+HOOK_RUNTIME: Final[Path] = Path(__file__).with_name("hook_runtime.py")
+
+
+def shared_hook_command(harness: Harness, event: str, command: str) -> str:
+    """Embed the standard-library runtime, which any python3 from 3.9 runs wherever the outputs live."""
+
+    runtime = HOOK_RUNTIME.read_text(encoding="utf-8")
+
+    return join(["python3", "-I", "-c", runtime, harness, event, command])
+
+
+def render_hook_commands(config: HooksConfig, harness: Harness) -> HooksConfig:
+    """Render commands while keeping native hook registration fields intact."""
+
+    generated = config.model_copy(deep=True)
+
+    for event, groups in generated.hooks.items():
+        for group in groups:
+            for handler in group.hooks:
+                command = handler.command.replace("{{harness}}", harness.value)
+
+                if handler.protocol == "shared":
+                    command = shared_hook_command(harness, event, command)
+
+                handler.command = command
+                handler.protocol = None
+
+    return generated
+
+
+def generate_hook_files(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
+    """Copy every canonical hook file into one harness's hooks directory."""
+
+    hooks_dir = harness.root(output_root(context.workspace)) / "hooks"
+
+    return [
+        GeneratedFile(
+            target_path=hooks_dir / source.relative_path,
+            content=ensure_trailing_newline(source.content),
+            artifact=ArtifactKind.HOOK,
+            source_path=source.path,
+            harness=harness,
+            executable=source.executable,
+        )
+        for source in context.hooks
+    ]
+
+
+def hook_registration(context: GenerationContext, harness: Harness, values: object) -> GeneratedFile:
+    """Write one harness's standalone hook registration."""
+
+    return GeneratedFile(
+        target_path=harness.root(output_root(context.workspace)) / "hooks.json",
+        content=ensure_trailing_newline(json.dumps(values, indent=2)),
+        artifact=ArtifactKind.HOOK,
+        source_path=agents_dir(context.workspace) / "hooks/hooks.json",
+        harness=harness,
+    )
+
+
+def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
+    """Generate Cursor's hook files and its flat, camel-cased hook registration."""
+
+    outputs = generate_hook_files(context, harness)
+
+    if context.hook_config is None:
+        return outputs
+
+    config = render_hook_commands(context.hook_config, harness)
+    handlers = {
+        CURSOR_HOOK_EVENTS[event]: [
+            {
+                key: value
+                for key, value in {
+                    "command": handler.command,
+                    "matcher": group.matcher,
+                    "timeout": handler.timeout,
+                }.items()
+                if value is not None
+            }
+            for group in groups
+            for handler in group.hooks
+        ]
+        for event, groups in config.hooks.items()
+    }
+
+    return [*outputs, hook_registration(context, harness, {"version": 1, "hooks": handlers})]
+
+
+def generate_codex_hooks(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
+    """Generate Codex's hook files and its registration in the shared event format."""
+
+    outputs = generate_hook_files(context, harness)
+
+    if context.hook_config is None:
+        return outputs
+
+    config = render_hook_commands(context.hook_config, harness)
+    values = config.model_dump(by_alias=True, exclude_none=True, exclude={"approved"})
+    values["description"] = "\n\n".join(part for part in (GENERATED_FILE_NOTICE, config.description) if part)
+
+    return [*outputs, hook_registration(context, harness, values)]

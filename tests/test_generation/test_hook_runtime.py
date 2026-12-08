@@ -5,7 +5,7 @@ from shlex import join
 
 import pytest
 
-from agent_sync.generation.hook_command import shared_hook_command
+from agent_sync.generation.hooks import shared_hook_command
 from agent_sync.generation.hook_runtime import DIALECTS
 from agent_sync.models.hooks import HookEvent
 from agent_sync.models.output import Harness

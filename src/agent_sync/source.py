@@ -51,18 +51,3 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
     permissions = load_json_model(permissions_path, CommandPermissions)
 
     return SourceConfig(settings=settings, model_overrides=overrides, permissions=permissions)
-
-
-def resolve_agent_model(
-    agent_slug: str,
-    harness: Harness,
-    source_config: SourceConfig,
-) -> str | None:
-    """Resolve a per-agent override before the harness default model."""
-
-    override = source_config.model_overrides.get(agent_slug)
-    resolved_override = override.for_harness(harness) if override is not None else None
-    harness_settings = source_config.settings.get(harness)
-    default = harness_settings.model if harness_settings is not None else None
-
-    return resolved_override or default

@@ -1,10 +1,7 @@
 from typing import Final
 
-from agent_sync.generation.artifact import (
-    generate_agents,
-    generate_hooks,
-    generate_skills,
-)
+from agent_sync.generation.agents import generate_agents
+from agent_sync.generation.hooks import generate_codex_hooks, generate_cursor_hooks, generate_hook_files
 from agent_sync.generation.rule import (
     generate_codex_rules,
     generate_rule_mirrors,
@@ -14,6 +11,7 @@ from agent_sync.generation.setting import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
+from agent_sync.generation.skills import generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
 from agent_sync.models.output import (
     ArtifactKind,
@@ -56,9 +54,9 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
             Harness.CURSOR: ("hooks.json",),
         },
         handlers={
-            Harness.CLAUDE_CODE: generate_hooks,
-            Harness.CURSOR: generate_hooks,
-            Harness.CODEX: generate_hooks,
+            Harness.CLAUDE_CODE: generate_hook_files,
+            Harness.CURSOR: generate_cursor_hooks,
+            Harness.CODEX: generate_codex_hooks,
         },
     ),
     ArtifactKind.SETTING: ArtifactRegistration(

@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from agent_sync.generation.artifact import has_generated_notice
+from agent_sync.generation.notice import has_generated_notice
 from agent_sync.models.output import Harness
 
 

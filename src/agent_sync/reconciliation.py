@@ -5,7 +5,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Final
 
-from agent_sync.generation.artifact import has_generated_notice
+from agent_sync.generation.notice import has_generated_notice
 from agent_sync.generation.context import load_generation_context
 from agent_sync.generation.registry import (
     ARTIFACT_REGISTRY,

@@ -2,7 +2,8 @@ import pytest
 
 from agent_sync.document import parse_markdown
 from agent_sync.models.document import FrontMatterValues
-from agent_sync.generation.artifact import generate_agents, generate_hooks
+from agent_sync.generation.agents import generate_agents
+from agent_sync.generation.hooks import generate_hook_files
 from agent_sync.generation.rule import (
     generate_codex_rules,
     generate_rule_mirrors,
@@ -222,7 +223,7 @@ class TestDocumentGeneration:
         (hooks_dir / "hooks.json").write_text(config.model_dump_json(exclude_none=True))
 
         context = load_context(workspace)
-        outputs = generate_hooks(context, harness)
+        outputs = generate_hook_files(context, harness)
 
         output = next(
             output

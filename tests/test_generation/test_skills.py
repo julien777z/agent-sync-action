@@ -1,7 +1,7 @@
 import pytest
 
 from agent_sync.utils import AgentSyncError
-from agent_sync.generation.artifact import generate_skills
+from agent_sync.generation.skills import generate_skills
 from agent_sync.models.output import GeneratedLink, Harness
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir
