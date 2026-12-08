@@ -6,7 +6,9 @@ Define each shared capability once in `.agents/` using provider-neutral fields. 
 translate each supported part into discoverable native configuration and silently omit parts the
 harness cannot express. Keep those parts in the canonical source so adding adapter support later
 requires no configuration changes. Extend the canonical schema and adapters whenever Agent Sync
-can represent a capability. Preserve native trust and approval requirements.
+can represent a capability. Preserve native trust and approval requirements: Agent Sync approves
+hooks only when the canonical hooks config sets `approved`, and records that approval through each
+harness's own approval mechanism, never by writing a harness's approval state itself.
 
 For example, hook scripts require canonical event registrations in `.agents/hooks/hooks.json`,
 which Agent Sync generates for each supported harness. Copying scripts without their registrations

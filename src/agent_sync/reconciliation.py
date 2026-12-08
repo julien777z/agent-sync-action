@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Final
 
 from agent_sync.generation.artifact import has_generated_notice
+from agent_sync.generation.context import load_generation_context
 from agent_sync.generation.registry import (
     ARTIFACT_REGISTRY,
     generate_manifest,
     owned_harness_directories,
 )
+from agent_sync.hook_approval.registry import approve_hooks
 from agent_sync.models.output import (
     Change,
     GeneratedFile,
@@ -54,27 +56,27 @@ def mirror_harnesses(workspace: Workspace, dry_run: bool) -> bool:
     if not agents_dir(workspace).exists():
         raise AgentSyncError(f"Missing agents directory: {agents_dir(workspace)}")
 
-    source_config = load_source_config(workspace)
-    manifest = generate_manifest(workspace, source_config)
+    context = load_generation_context(workspace, load_source_config(workspace))
+    manifest = generate_manifest(context)
     plan = build_plan(workspace, manifest)
 
     if plan.is_clean:
         logger.info("No differences found.")
-
-        return False
-
-    if dry_run:
+    elif dry_run:
         report_plan(plan)
 
         return True
+    else:
+        apply_plan(workspace, plan)
 
-    apply_plan(workspace, plan)
+        logger.info(
+            "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
+            len(plan.changes),
+            len(plan.stale_paths),
+        )
 
-    logger.info(
-        "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
-        len(plan.changes),
-        len(plan.stale_paths),
-    )
+    if not dry_run:
+        approve_hooks(workspace, context.hook_config)
 
     return False
 

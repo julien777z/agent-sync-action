@@ -11,11 +11,11 @@ from agent_sync.models.output import (
     Harness,
 )
 from agent_sync.reconciliation import apply_plan, build_plan, mirror_harnesses
-from agent_sync.source import load_source_config
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir
 from tests.factories import (
     RuleFrontMatterFactory,
+    load_context,
     materialize_every_source_kind,
     materialize_rule,
 )
@@ -127,7 +127,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_context(workspace)),
         )
 
         assert stale_rule in plan.stale_paths
@@ -152,7 +152,7 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_context(relocated_workspace)),
         )
 
         assert abandoned.parent.parent in plan.stale_paths
@@ -182,7 +182,7 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_context(relocated_workspace)),
         )
 
         assert abandoned in plan.stale_paths
@@ -219,7 +219,7 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_context(relocated_workspace)),
         )
 
         assert hand_authored not in plan.stale_paths
@@ -244,7 +244,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_context(workspace)),
         )
 
         assert stale_path in plan.stale_paths
@@ -337,7 +337,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_context(workspace)),
         )
 
         assert set(stale_settings) <= set(plan.stale_paths)

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.settings import Workspace
 from agent_sync.workspace import agents_dir
+from tests.factories import FAKE_CODEX
 
 UPSTREAM_COMMIT: Final[list[str]] = [
     "git",
@@ -79,6 +80,24 @@ def relocated_workspace(tmp_path: Path) -> Workspace:
     """Create a workspace whose generated harness trees live under a nested directory."""
 
     return create_workspace(tmp_path, ".agents/.auto_generated")
+
+
+@pytest.fixture
+def fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install a Codex app-server double on PATH, with a Codex home that does not exist yet."""
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable = bin_dir / "codex"
+    executable.write_text(FAKE_CODEX.format(interpreter=sys.executable))
+    executable.chmod(0o755)
+
+    codex_home = tmp_path / "codex-home"
+
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+
+    return codex_home
 
 
 @pytest.fixture

@@ -5,7 +5,6 @@ from agent_sync.generation.artifact import (
     generate_hooks,
     generate_skills,
 )
-from agent_sync.generation.context import load_generation_context
 from agent_sync.generation.rule import (
     generate_codex_rules,
     generate_rule_mirrors,
@@ -15,14 +14,13 @@ from agent_sync.generation.setting import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
-from agent_sync.models.generation import ArtifactRegistration
+from agent_sync.models.generation import ArtifactRegistration, GenerationContext
 from agent_sync.models.output import (
     ArtifactKind,
     GeneratedFile,
     Manifest,
     Harness,
 )
-from agent_sync.models.settings import SourceConfig, Workspace
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
@@ -77,13 +75,9 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
 }
 
 
-def generate_manifest(
-    workspace: Workspace,
-    source_config: SourceConfig,
-) -> Manifest:
-    """Generate the complete desired harness-output manifest."""
+def generate_manifest(context: GenerationContext) -> Manifest:
+    """Generate the complete desired harness-output manifest from one run's loaded sources."""
 
-    context = load_generation_context(workspace, source_config)
     shared_outputs = generate_shared_rule_outputs(context)
 
     instructions = next(
