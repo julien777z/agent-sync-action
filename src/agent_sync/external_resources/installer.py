@@ -44,6 +44,7 @@ def install_skill(
         front_matter, _ = parse_markdown(
             document.read_text(encoding="utf-8"), SkillFrontMatter, str(document)
         )
+
         if front_matter.name != skill.upstream_skill:
             raise RuntimeError(f"{document} must declare the selected skill {skill.upstream_skill!r}")
 
@@ -153,6 +154,7 @@ def locate_skill_directory(
         front_matter, _ = parse_markdown(
             root_document.read_text(encoding="utf-8"), SkillFrontMatter, str(root_document)
         )
+
         if front_matter.name == name:
             return search_root
 

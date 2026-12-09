@@ -120,6 +120,7 @@ def test_generated_commands_run_the_shared_hook_contract(
         "Path('observed.json').write_text(json.dumps(event))\n"
         f"print({json.dumps(json.dumps(response))})\n"
     )
+
     mirror_harnesses(workspace, dry_run=False)
 
     for harness, registration_file in (
@@ -154,6 +155,7 @@ def test_generated_commands_run_the_shared_hook_contract(
             capture_output=True,
             text=True,
         )
+
         assert json.loads(result.stdout or "{}") == expected
         observed = json.loads((workspace.root / "observed.json").read_text())
         assert observed.pop("hook_event_name") == event
@@ -162,13 +164,16 @@ def test_generated_commands_run_the_shared_hook_contract(
         for action in response:
             if action not in {"decision", "reason"}:
                 assert action in actions
+
         if "decision" in response:
             assert response["decision"] in actions
+
         assert observed.pop("agent_sync") == {
             "harness": harness.value,
             "project_dir": str(workspace.root.resolve()),
             "edited_files": [],
         }
+
         assert observed == common
 
 
@@ -225,6 +230,7 @@ def test_unsupported_approval_actions_block_the_pending_tool(
         capture_output=True,
         text=True,
     )
+
     native = json.loads(result.stdout)
     if harness is Harness.CURSOR:
         assert native == expected
@@ -245,6 +251,7 @@ def test_pre_compact_block_uses_the_native_decision(harness: Harness, expected: 
     command = shared_hook_command(
         harness, "PreCompact", """printf '%s' '{"decision":"block","reason":"Save context."}'"""
     )
+
     result = subprocess.run(
         command,
         shell=True,
@@ -253,6 +260,7 @@ def test_pre_compact_block_uses_the_native_decision(harness: Harness, expected: 
         capture_output=True,
         text=True,
     )
+
     assert json.loads(result.stdout) == expected
 
 
@@ -295,6 +303,7 @@ def test_post_tool_hook_reports_edited_files(
         "project_dir": str(tmp_path),
         "edited_files": [str(tmp_path / path) for path in expected_paths],
     }
+
     script.write_text(f"import json, sys\nassert json.load(sys.stdin)['agent_sync'] == {expected!r}\n")
     command = shared_hook_command(harness, "PostToolUse", join(["python3", str(script)]))
 

@@ -390,6 +390,7 @@ class TestExternalSkillBoundaries:
                     SkillFrontMatterFactory.build(name=skill.upstream_skill),
                     body="Selected source.",
                 )
+
             return root
 
         def install(requested: ExternalSkill, work: Path, source: Path, config: ActionConfig) -> None:
@@ -409,6 +410,7 @@ class TestExternalSkillBoundaries:
         if linked:
             with pytest.raises(RuntimeError, match="contain no links"):
                 update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
+
             assert not skills_dir.exists()
         else:
             assert update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
@@ -760,6 +762,7 @@ class TestExternalSkillBoundaries:
                 assert f"\nshort_description: {local_summary}\n" in skill_document.read_text()
         else:
             assert "agent_sync_local_short_description" not in refreshed
+
         assert not update_external_skill(ROOT_LEVEL_SKILL, skills_dir, dry_run=True, config=ActionConfig())
 
     def test_occupied_destination_preserves_existing_skill(

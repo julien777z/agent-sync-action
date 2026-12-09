@@ -112,6 +112,7 @@ class TestSettingsGeneration:
             "deny": ["Bash(npm publish:*)"],
             "defaultMode": "default",
         }
+
         settings_dir(workspace).mkdir()
         (settings_dir(workspace) / "claude.json").write_text(json.dumps({"permissions": native}))
 
@@ -125,11 +126,13 @@ class TestSettingsGeneration:
             "ask": ["Bash(npm run check:*)"],
             "deny": ["Bash(npm publish:*)", "Bash(npm run check --watch:*)"],
         }
+
         assert codex.splitlines()[1:] == [
             'prefix_rule(pattern=["npm", "run"], decision="allow")',
             'prefix_rule(pattern=["npm", "run", "check"], decision="prompt")',
             'prefix_rule(pattern=["npm", "run", "check", "--watch"], decision="forbidden")',
         ]
+
         assert not (workspace.root / ".cursor").exists()
         assert mirror_harnesses(workspace, dry_run=True) is False
 
