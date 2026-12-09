@@ -10,7 +10,7 @@ from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 
-logger: logging.Logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def add_workspace_arguments(parser: argparse.ArgumentParser) -> None:

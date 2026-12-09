@@ -5,12 +5,12 @@ from pathlib import Path
 from typing import Final
 
 from agent_sync.generation.notice import has_generated_notice
-from agent_sync.generation.sources import load_generation_context
 from agent_sync.generation.registry import (
     ARTIFACT_REGISTRY,
     generate_manifest,
     owned_harness_directories,
 )
+from agent_sync.generation.sources import load_generation_context
 from agent_sync.hook_approval.registry import approve_hooks
 from agent_sync.models.output import (
     Change,

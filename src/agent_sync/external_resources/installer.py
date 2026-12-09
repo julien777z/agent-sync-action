@@ -39,6 +39,7 @@ def install_skill(
     """Install one skill from a downloaded repository snapshot."""
 
     normalize_upstream_front_matter(source_root)
+
     if skill.source_path is not None:
         document = source_root / "SKILL.md"
         front_matter, _ = parse_markdown(

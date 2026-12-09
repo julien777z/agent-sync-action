@@ -18,7 +18,7 @@ from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import output_root
 
-logger: logging.Logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 APP_SERVER_DEADLINE_SECONDS: Final[float] = 30.0
 

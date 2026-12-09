@@ -10,7 +10,7 @@ from agent_sync.models.workspace import Workspace
 from agent_sync.utils import load_json_model
 from agent_sync.workspace import agents_dir
 
-logger: logging.Logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 EXTERNAL_RESOURCES_FILENAME: Final[str] = "external_resources.json"
 

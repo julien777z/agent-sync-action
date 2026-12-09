@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
