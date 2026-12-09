@@ -47,6 +47,7 @@ if __name__ == "__main__":
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="Stage Agent Sync-owned outputs in a consumer checkout."
     )
+
     parser.add_argument("--agents-dir", required=True)
     parser.add_argument("--output-dir", required=True)
     arguments: argparse.Namespace = parser.parse_args()
