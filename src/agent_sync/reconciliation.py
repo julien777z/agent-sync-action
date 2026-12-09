@@ -1,16 +1,17 @@
 import difflib
 import logging
-import os
 from enum import Enum, auto
 from pathlib import Path
 from typing import Final
 
-from agent_sync.generation.artifact import has_generated_notice
+from agent_sync.generation.notice import has_generated_notice
 from agent_sync.generation.registry import (
     ARTIFACT_REGISTRY,
     generate_manifest,
     owned_harness_directories,
 )
+from agent_sync.generation.sources import load_generation_context
+from agent_sync.hook_approval.registry import approve_hooks
 from agent_sync.models.output import (
     Change,
     GeneratedFile,
@@ -19,8 +20,7 @@ from agent_sync.models.output import (
     Manifest,
     ReconciliationPlan,
 )
-from agent_sync.models.settings import Workspace
-from agent_sync.source import load_source_config
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import (
     agents_dir,
@@ -33,6 +33,10 @@ from agent_sync.workspace import (
     replace_text,
 )
 
+logger = logging.getLogger(__name__)
+
+MAX_DIFF_LINES: Final[int] = 20
+
 
 class ReconciliationStatus(Enum):
     """Name one reported reconciliation outcome."""
@@ -43,38 +47,33 @@ class ReconciliationStatus(Enum):
     CHANGED = auto()
 
 
-logger: logging.Logger = logging.getLogger(__name__)
-
-MAX_DIFF_LINES: Final[int] = 20
-
-
 def mirror_harnesses(workspace: Workspace, dry_run: bool) -> bool:
     """Mirror agent sources and report whether a dry run found differences."""
 
     if not agents_dir(workspace).exists():
         raise AgentSyncError(f"Missing agents directory: {agents_dir(workspace)}")
 
-    source_config = load_source_config(workspace)
-    manifest = generate_manifest(workspace, source_config)
+    context = load_generation_context(workspace)
+    manifest = generate_manifest(context)
     plan = build_plan(workspace, manifest)
 
     if plan.is_clean:
         logger.info("No differences found.")
-
-        return False
-
-    if dry_run:
+    elif dry_run:
         report_plan(plan)
 
         return True
+    else:
+        apply_plan(workspace, plan)
 
-    apply_plan(workspace, plan)
+        logger.info(
+            "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
+            len(plan.changes),
+            len(plan.stale_paths),
+        )
 
-    logger.info(
-        "Mirroring complete. %d output(s) written, %d stale path(s) deleted.",
-        len(plan.changes),
-        len(plan.stale_paths),
-    )
+    if not dry_run:
+        approve_hooks(workspace, context.hook_config)
 
     return False
 
@@ -104,9 +103,8 @@ def compare_output(
 
     if isinstance(output, GeneratedLink):
         existing = read_link(output.target_path)
-        expected = os.path.relpath(output.link_target, output.target_path.parent)
 
-        return None if existing == expected else Change(output=output, existing=existing)
+        return None if existing == output.relative_target else Change(output=output, existing=existing)
 
     if output.target_path.is_symlink() or output.target_path.is_dir():
         return Change(output=output, existing=None)
@@ -143,7 +141,12 @@ def find_abandoned_outputs(workspace: Workspace, manifest: Manifest) -> set[Path
         for output in manifest.outputs
         if output.target_path.is_relative_to(output_root(workspace))
     }
-    abandoned = {path for path in relocated if path.is_symlink() or path.exists()}
+
+    abandoned = {
+        path
+        for path in relocated
+        if not find_parent_blockers(workspace, path) and (path.is_symlink() or path.exists())
+    }
 
     for harness in {output.harness for output in manifest.outputs if output.harness is not None}:
         harness_root = harness.root(workspace.root)
@@ -154,61 +157,87 @@ def find_abandoned_outputs(workspace: Workspace, manifest: Manifest) -> set[Path
     return abandoned
 
 
+def find_stale_instructions(workspace: Workspace, expected: set[Path]) -> set[Path]:
+    """Find a generated AGENTS.md this run no longer writes, leaving a hand-written one alone."""
+
+    instructions = workspace.root / "AGENTS.md"
+
+    if instructions in expected or instructions.is_symlink():
+        return set()
+
+    content = read_optional_text(instructions)
+
+    return {instructions} if content and has_generated_notice(content) else set()
+
+
+def find_unexpected_entries(directory: Path, expected: set[Path]) -> set[Path]:
+    """Find every entry of a fully owned directory that no expected output accounts for."""
+
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        return {directory}
+
+    if not directory.is_dir():
+        return set()
+
+    expected_descendants = {
+        path
+        for target in expected
+        if directory in target.parents
+        for path in (target, *target.parents)
+        if directory in path.parents
+    }
+
+    unexpected: set[Path] = set()
+    directories = [directory]
+
+    while directories:
+        current = directories.pop()
+
+        for path in current.iterdir():
+            if path not in expected_descendants:
+                unexpected.add(path)
+            elif path.is_dir() and not path.is_symlink() and path not in expected:
+                directories.append(path)
+
+    return unexpected
+
+
+def find_stale_owned_files(workspace: Workspace, expected: set[Path]) -> set[Path]:
+    """Find registry-owned harness files, such as settings, that this run no longer writes."""
+
+    return {
+        path
+        for registration in ARTIFACT_REGISTRY.values()
+        for harness, filenames in registration.owned_files.items()
+        for filename in filenames
+        if ((path := harness.root(output_root(workspace)) / filename).exists() or path.is_symlink())
+        and path not in expected
+    }
+
+
 def find_stale_paths(workspace: Workspace, manifest: Manifest) -> list[Path]:
     """Find paths owned by Agent Sync but absent from the generated manifest."""
 
     expected = {output.target_path for output in manifest.outputs}
-    stale: set[Path] = find_abandoned_outputs(workspace, manifest)
-
-    instructions = workspace.root / "AGENTS.md"
-
-    if (
-        instructions not in expected
-        and not instructions.is_symlink()
-        and (content := read_optional_text(instructions))
-    ):
-        if has_generated_notice(content):
-            stale.add(instructions)
-
-    stale.update(
+    blockers = {
         blocker
         for output in manifest.outputs
         for blocker in find_parent_blockers(workspace, output.target_path)
+    }
+
+    owned_entries = {
+        path
+        for harness, directory_name in owned_harness_directories()
+        for path in find_unexpected_entries(harness.root(output_root(workspace)) / directory_name, expected)
+    }
+
+    stale = (
+        find_abandoned_outputs(workspace, manifest)
+        | find_stale_instructions(workspace, expected)
+        | blockers
+        | owned_entries
+        | find_stale_owned_files(workspace, expected)
     )
-
-    for harness, directory_name in owned_harness_directories():
-        directory = harness.root(output_root(workspace)) / directory_name
-
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-            stale.add(directory)
-        elif directory.is_dir():
-            expected_descendants = {
-                path
-                for target in expected
-                if directory in target.parents
-                for path in (target, *target.parents)
-                if directory in path.parents
-            }
-            directories = [directory]
-
-            while directories:
-                current = directories.pop()
-
-                for path in current.iterdir():
-                    if path not in expected_descendants:
-                        stale.add(path)
-                    elif path.is_dir() and not path.is_symlink() and path not in expected:
-                        directories.append(path)
-
-    for registration in ARTIFACT_REGISTRY.values():
-        for harness, filenames in registration["owned_files"].items():
-            root = harness.root(output_root(workspace))
-
-            stale.update(
-                path
-                for filename in filenames
-                if ((path := root / filename).exists() or path.is_symlink()) and path not in expected
-            )
 
     return sorted(stale, key=str)
 
@@ -232,11 +261,7 @@ def apply_plan(workspace: Workspace, plan: ReconciliationPlan) -> None:
         else:
             replace_link(workspace, output.target_path, output.link_target)
 
-            logger.info(
-                "linked: %s -> %s",
-                output.target_path,
-                os.path.relpath(output.link_target, output.target_path.parent),
-            )
+            logger.info("linked: %s -> %s", output.target_path, output.relative_target)
 
 
 def report_plan(plan: ReconciliationPlan) -> None:
@@ -267,12 +292,7 @@ def summarize_change(change: Change) -> str:
     """Render a concise unified diff or symlink target change."""
 
     if isinstance(change.output, GeneratedLink):
-        relative_target = os.path.relpath(
-            change.output.link_target,
-            change.output.target_path.parent,
-        )
-
-        return f"symlink -> {relative_target}"
+        return f"symlink -> {change.output.relative_target}"
 
     existing = change.existing or ""
     expected = change.output.content

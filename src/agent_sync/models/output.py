@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
@@ -9,20 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Harness(StrEnum):
     """Identify a generated harness layout."""
 
-    rule_extension: str
-
-    CLAUDE_CODE = ("claude", ".md")
-    CURSOR = ("cursor", ".mdc")
-    CODEX = ("codex", ".rules")
-
-    def __new__(cls, name: str, rule_extension: str) -> "Harness":
-        """Store each harness's rule extension with its enum member."""
-
-        member = str.__new__(cls, name)
-        member._value_ = name
-        member.rule_extension = rule_extension
-
-        return member
+    CLAUDE_CODE = "claude"
+    CURSOR = "cursor"
+    CODEX = "codex"
 
     @property
     def directory(self) -> str:
@@ -72,6 +62,12 @@ class GeneratedLink(BaseModel):
     artifact: ArtifactKind
     source_path: Path
     harness: Harness
+
+    @property
+    def relative_target(self) -> str:
+        """Return the link's target relative to the directory holding the link."""
+
+        return os.path.relpath(self.link_target, self.target_path.parent)
 
 
 GeneratedOutput = Annotated[GeneratedFile | GeneratedLink, Field(discriminator="output_type")]

@@ -1,9 +1,21 @@
 from pathlib import Path
-from typing import Literal, Self, TypedDict
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from agent_sync.utils import SAFE_SLUG_PATTERN, escapes_base_directory
+
+
+def validate_source_path(value: str) -> str:
+    """Keep the selected directory inside the upstream repository."""
+
+    if not value or escapes_base_directory(Path(value)):
+        raise ValueError("Resource source_path must be a relative repository path")
+
+    return value
+
+
+type SourcePath = Annotated[str, AfterValidator(validate_source_path)]
 
 
 class ExternalSkill(BaseModel):
@@ -15,6 +27,7 @@ class ExternalSkill(BaseModel):
     name: str
     repo: str
     skill: str | None = None
+    source_path: SourcePath | None = None
     category: str | None = None
     skill_name_override: str | None = None
     update_on_sync: bool
@@ -83,7 +96,7 @@ class ExternalDirectory(BaseModel):
     kind: Literal["directory"]
     name: str
     repo: str
-    source_path: str
+    source_path: SourcePath
     update_on_sync: bool
 
     @field_validator("name")
@@ -96,19 +109,11 @@ class ExternalDirectory(BaseModel):
 
         return value
 
-    @field_validator("source_path")
-    @classmethod
-    def validate_source_path(cls, value: str) -> str:
-        """Keep the selected directory inside the upstream repository."""
 
-        if not value or escapes_base_directory(Path(value)):
-            raise ValueError("Resource source_path must be a relative repository path")
-
-        return value
-
-
-class DirectorySourceMarker(TypedDict):
+class DirectorySourceMarker(BaseModel):
     """Identify the upstream directory that owns one vendored reference collection."""
+
+    model_config = ConfigDict(frozen=True)
 
     repo: str
     source_path: str

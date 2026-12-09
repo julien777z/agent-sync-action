@@ -6,11 +6,11 @@ from agent_sync.config import ActionConfig
 from agent_sync.external_resources.directories import update_external_directory
 from agent_sync.external_resources.skills import update_external_skill
 from agent_sync.models.registry import ExternalSkill, ResourcesRegistry
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import load_json_model
 from agent_sync.workspace import agents_dir
 
-logger: logging.Logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 EXTERNAL_RESOURCES_FILENAME: Final[str] = "external_resources.json"
 
@@ -43,9 +43,7 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
 
     for resource in updatable_resources:
         if isinstance(resource, ExternalSkill):
-            changed = update_external_skill(
-                workspace, resource, agents_dir(workspace) / "skills", dry_run, config
-            )
+            changed = update_external_skill(resource, agents_dir(workspace) / "skills", dry_run, config)
             name = resource.local_name
         else:
             changed = update_external_directory(workspace, resource, dry_run)

@@ -1,13 +1,13 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.output import GeneratedOutput, Harness
-from agent_sync.models.settings import SourceConfig, Workspace
+from agent_sync.models.settings import SourceConfig
+from agent_sync.models.workspace import Workspace
 
 
 class SkillSource(BaseModel):
@@ -54,6 +54,15 @@ class HookSource(BaseModel):
     executable: bool
 
 
+class RuleMirrorFormat(BaseModel):
+    """Describe how one harness names and scopes its native rule files."""
+
+    model_config = ConfigDict(frozen=True)
+
+    extension: str
+    scope_key: str
+
+
 class GenerationContext(BaseModel):
     """Hold all immutable inputs for one generation run."""
 
@@ -64,18 +73,18 @@ class GenerationContext(BaseModel):
     skills: tuple[SkillSource, ...]
     agents: tuple[AgentSource, ...]
     rules: tuple[RuleSource, ...]
-    global_instructions: str = ""
-    project_instructions: str = ""
     hooks: tuple[HookSource, ...]
     hook_config: HooksConfig | None = None
-    instructions: str = ""
+    instructions: str
 
 
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
 
 
-class ArtifactRegistration(TypedDict):
+class ArtifactRegistration(BaseModel):
     """Describe generation and ownership for one artifact kind."""
+
+    model_config = ConfigDict(frozen=True)
 
     owned_directory: str | None
     owned_files: dict[Harness, tuple[str, ...]]

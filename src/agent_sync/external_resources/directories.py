@@ -6,7 +6,7 @@ from typing import Final
 
 from agent_sync.external_resources.github import copy_legal_files, download_snapshot, resolve_revision
 from agent_sync.models.registry import DirectorySourceMarker, ExternalDirectory
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import replace_tree, trees_differ
 from agent_sync.workspace import agents_dir, contains, find_parent_blockers
 
@@ -26,7 +26,7 @@ def update_external_directory(workspace: Workspace, resource: ExternalDirectory,
         raise RuntimeError(f"Resource directory has an unsafe parent: {destination}")
 
     marker = DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path)
-    marker_text = json.dumps(marker, indent=2) + "\n"
+    marker_text = json.dumps(marker.model_dump(), indent=2) + "\n"
 
     if destination.is_symlink():
         raise RuntimeError(f"Resource directory is a link: {destination}")

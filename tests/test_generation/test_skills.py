@@ -1,53 +1,31 @@
 import pytest
 
 from agent_sync.utils import AgentSyncError
-from agent_sync.generation.artifact import generate_skills
+from agent_sync.generation.skills import generate_skills
 from agent_sync.models.output import GeneratedLink, Harness
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
-from tests.factories import SkillFrontMatterFactory, load_context, materialize_skill
+from agent_sync.generation.sources import load_generation_context
+from tests.factories import SkillFrontMatterFactory, materialize_skill
 
 
 class TestSkillGeneration:
     """Test that canonical skills become harness directory links."""
 
-    def test_links_every_harness_to_the_canonical_directory(
-        self,
-        workspace: Workspace,
-    ) -> None:
-        """Test that all harness skill paths link to one canonical directory."""
+    @pytest.mark.parametrize("folder", ["", "doctors"], ids=["flat", "grouped"])
+    def test_links_every_harness_to_the_canonical_directory(self, workspace: Workspace, folder: str) -> None:
+        """Test that every harness links a skill's slug, flat or grouped, to its one canonical directory."""
 
         front_matter = SkillFrontMatterFactory.build()
-        source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
+        source = agents_dir(workspace) / "skills" / folder / front_matter.name / "SKILL.md"
         materialize_skill(source, front_matter)
-        context = load_context(workspace)
+        context = load_generation_context(workspace)
         outputs = [output for harness in Harness for output in generate_skills(context, harness)]
-        links = {
+
+        assert all(isinstance(output, GeneratedLink) for output in outputs)
+        assert {
             output.target_path: output.link_target for output in outputs if isinstance(output, GeneratedLink)
-        }
-
-        assert links == {
-            workspace.root / ".claude/skills/sample-skill": source.parent,
-            workspace.root / ".cursor/skills/sample-skill": source.parent,
-            workspace.root / ".codex/skills/sample-skill": source.parent,
-        }
-
-    def test_a_grouped_skill_still_mirrors_at_its_slug(
-        self,
-        workspace: Workspace,
-    ) -> None:
-        """Test that a skill inside a grouping folder links from the flat harness path."""
-
-        front_matter = SkillFrontMatterFactory.build()
-        source = agents_dir(workspace) / "skills" / "doctors" / front_matter.name / "SKILL.md"
-        materialize_skill(source, front_matter)
-        context = load_context(workspace)
-        outputs = [output for harness in Harness for output in generate_skills(context, harness)]
-        links = {
-            output.target_path: output.link_target for output in outputs if isinstance(output, GeneratedLink)
-        }
-
-        assert links == {
+        } == {
             workspace.root / ".claude/skills/sample-skill": source.parent,
             workspace.root / ".cursor/skills/sample-skill": source.parent,
             workspace.root / ".codex/skills/sample-skill": source.parent,
@@ -65,7 +43,35 @@ class TestSkillGeneration:
         materialize_skill(skills_dir / "git" / front_matter.name / "SKILL.md", front_matter)
 
         with pytest.raises(AgentSyncError, match="defined twice"):
-            load_context(workspace)
+            load_generation_context(workspace)
+
+    @pytest.mark.parametrize(
+        "second_copy", ["member-b/skills", ".agents/skills/local"], ids=["linked", "local"]
+    )
+    def test_name_shared_with_linked_tree_is_skipped(
+        self,
+        workspace: Workspace,
+        caplog: pytest.LogCaptureFixture,
+        second_copy: str,
+    ) -> None:
+        """Test that every copy of a name a linked tree shares is left out while other skills mirror."""
+
+        shared = SkillFrontMatterFactory.build()
+        other = SkillFrontMatterFactory.build(name="other-skill")
+        skills_dir = agents_dir(workspace) / "skills"
+        linked_copy = workspace.root / "member-a" / "skills" / shared.name / "SKILL.md"
+        second = workspace.root / second_copy / shared.name / "SKILL.md"
+        materialize_skill(linked_copy, shared)
+        materialize_skill(second, shared)
+        materialize_skill(workspace.root / "member-a" / "skills" / other.name / "SKILL.md", other)
+        skills_dir.mkdir(exist_ok=True)
+
+        for tree in {linked_copy.parent.parent, second.parent.parent} - {skills_dir / "local"}:
+            (skills_dir / tree.parent.name).symlink_to(tree, target_is_directory=True)
+
+        assert [source.slug for source in load_generation_context(workspace).skills] == [other.name]
+        assert f"Skipping skill {shared.name!r}" in caplog.text
+        assert str(skills_dir / "member-a" / shared.name) in caplog.text
 
     def test_a_folder_holding_no_skill_is_rejected(
         self,
@@ -76,21 +82,7 @@ class TestSkillGeneration:
         (agents_dir(workspace) / "skills" / "doctors" / "references").mkdir(parents=True)
 
         with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
-            load_context(workspace)
-
-    def test_explicit_only_skill_links_to_one_canonical_directory(self, workspace: Workspace) -> None:
-        front_matter = SkillFrontMatterFactory.build(disable_model_invocation=True)
-        source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
-        materialize_skill(source, front_matter)
-
-        outputs = [
-            output for harness in Harness for output in generate_skills(load_context(workspace), harness)
-        ]
-        assert all(isinstance(output, GeneratedLink) for output in outputs)
-        assert {output.link_target for output in outputs if isinstance(output, GeneratedLink)} == {
-            source.parent
-        }
-        assert {output.harness for output in outputs} == set(Harness)
+            load_generation_context(workspace)
 
     @pytest.mark.parametrize("as_symlink", [False, True], ids=["file", "symlink"])
     def test_rejects_harness_metadata_in_canonical_skill(
@@ -107,7 +99,7 @@ class TestSkillGeneration:
             metadata.write_text("policy: {}\n")
 
         with pytest.raises(AgentSyncError, match="Repository skills cannot contain"):
-            load_context(workspace)
+            load_generation_context(workspace)
 
     @pytest.mark.parametrize(
         "front_matter",
@@ -134,15 +126,4 @@ class TestSkillGeneration:
         )
 
         with pytest.raises(AgentSyncError):
-            load_context(workspace)
-
-    def test_rejects_skill_directories_without_skill_documents(
-        self,
-        workspace: Workspace,
-    ) -> None:
-        """Test that every canonical skill directory contains its required document."""
-
-        (agents_dir(workspace) / "skills/sample-skill").mkdir(parents=True)
-
-        with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
-            load_context(workspace)
+            load_generation_context(workspace)

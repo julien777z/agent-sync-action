@@ -11,9 +11,9 @@ from agent_sync.models.output import (
     Harness,
 )
 from agent_sync.reconciliation import apply_plan, build_plan, mirror_harnesses
-from agent_sync.source import load_source_config
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
+from agent_sync.generation.sources import load_generation_context
 from tests.factories import (
     RuleFrontMatterFactory,
     materialize_every_source_kind,
@@ -127,7 +127,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_generation_context(workspace)),
         )
 
         assert stale_rule in plan.stale_paths
@@ -152,7 +152,7 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_generation_context(relocated_workspace)),
         )
 
         assert abandoned.parent.parent in plan.stale_paths
@@ -182,12 +182,28 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_generation_context(relocated_workspace)),
         )
 
         assert abandoned in plan.stale_paths
         assert neighbour not in plan.stale_paths
         assert not any(stale_path in neighbour.parents for stale_path in plan.stale_paths)
+
+    def test_relocation_does_not_delete_through_a_linked_harness(self, workspace: Workspace) -> None:
+        """Relocating a managed output must preserve the files behind a root link."""
+
+        materialize_every_source_kind(workspace)
+        shared = workspace.root / "shared-claude"
+        shared.mkdir()
+        settings = shared / "settings.json"
+        settings.write_text("shared settings")
+        (workspace.root / ".claude").symlink_to(shared, target_is_directory=True)
+        relocated = Workspace(root=workspace.root, output_dirname=".agents/.auto_generated")
+
+        mirror_harnesses(relocated, dry_run=False)
+
+        assert settings.read_text() == "shared settings"
+        assert (workspace.root / ".claude").is_symlink()
 
     def test_relocated_output_keeps_what_it_does_not_write(
         self,
@@ -203,7 +219,7 @@ class TestReconciliation:
 
         plan = build_plan(
             relocated_workspace,
-            generate_manifest(relocated_workspace, load_source_config(relocated_workspace)),
+            generate_manifest(load_generation_context(relocated_workspace)),
         )
 
         assert hand_authored not in plan.stale_paths
@@ -228,7 +244,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_generation_context(workspace)),
         )
 
         assert stale_path in plan.stale_paths
@@ -321,7 +337,7 @@ class TestReconciliation:
 
         plan = build_plan(
             workspace,
-            generate_manifest(workspace, load_source_config(workspace)),
+            generate_manifest(load_generation_context(workspace)),
         )
 
         assert set(stale_settings) <= set(plan.stale_paths)

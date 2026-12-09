@@ -14,7 +14,7 @@ from agent_sync.models.registry import (
     ExternalSkill,
     ResourcesRegistry,
 )
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 from tests.factories import (
     ExternalResourceFactory,
@@ -60,16 +60,12 @@ class TestExternalResources:
         )
         calls: list[tuple[str, bool]] = []
 
-        def update_skill(
-            resolved_workspace: Workspace,
-            entry: ExternalSkill,
-            skills_dir: Path,
-            dry_run: bool,
-            config: ActionConfig,
-        ) -> bool:
-            assert resolved_workspace == workspace
+        def update_skill(entry: ExternalSkill, skills_dir: Path, dry_run: bool, config: ActionConfig) -> bool:
+            """Record one skill update."""
+
             assert skills_dir == agents_dir(workspace) / "skills"
             calls.append((entry.kind, dry_run))
+
             return True
 
         def update_directory(resolved_workspace: Workspace, entry: ExternalDirectory, dry_run: bool) -> bool:
@@ -176,7 +172,10 @@ class TestExternalResources:
         local_note = destination / "notes.md"
         materialize_tree(destination, {"notes.md": "local"})
         marker_content = (
-            json.dumps(DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path), indent=2)
+            json.dumps(
+                DirectorySourceMarker(repo=resource.repo, source_path=resource.source_path).model_dump(),
+                indent=2,
+            )
             + "\n"
         )
         outside_marker = tmp_path / "matching-source.json"

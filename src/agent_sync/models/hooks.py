@@ -22,6 +22,7 @@ class CommandHook(BaseModel):
     type: Literal["command"]
     command: str = Field(min_length=1)
     timeout: int | None = Field(default=None, gt=0, le=2**64 - 1)
+    protocol: Literal["shared"] | None = None
 
 
 class HookMatcher(BaseModel):
@@ -39,6 +40,7 @@ class HooksConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     description: str | None = None
+    approved: bool = False
     hooks: dict[HookEvent, list[HookMatcher]]
 
     @model_validator(mode="after")

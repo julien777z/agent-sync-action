@@ -8,7 +8,7 @@ from typing import Final
 
 from agent_sync.config import ActionConfig
 
-logger: logging.Logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 PUSH_ATTEMPTS: Final[int] = 3
 SYNC_COMMIT_MESSAGE: Final[str] = "chore: run agent sync"
@@ -50,8 +50,14 @@ def mirror_harnesses(agents_dir: str, output_dir: str) -> None:
     )
 
 
-def persist_changes(action_path: Path, agents_dir: str, output_dir: str, mode: str, ref: str) -> None:
-    """Commit and push generated changes in the selected mode."""
+def has_staged_changes() -> bool:
+    """Report whether the index differs from HEAD."""
+
+    return subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode != 0
+
+
+def configure_push_access() -> None:
+    """Commit as the Agent Sync bot and push to origin with the workflow token."""
 
     run_git("config", "user.name", ActionConfig.COMMIT_AUTHOR_NAME)
     run_git("config", "user.email", ActionConfig.COMMIT_AUTHOR_EMAIL)
@@ -60,88 +66,89 @@ def persist_changes(action_path: Path, agents_dir: str, output_dir: str, mode: s
         check=False,
     )
 
-    repository = os.environ["GITHUB_REPOSITORY"]
-    token = os.environ["GH_TOKEN"]
-    remote = f"https://x-access-token:{token}@github.com/{repository}.git"
+    remote = (
+        f"https://x-access-token:{os.environ['GH_TOKEN']}@github.com/{os.environ['GITHUB_REPOSITORY']}.git"
+    )
+
     configured = subprocess.run(
-        ["git", "remote", "set-url", "origin", remote],
-        capture_output=True,
-        check=False,
+        ["git", "remote", "set-url", "origin", remote], capture_output=True, check=False
     )
 
     if configured.returncode != 0:
         raise RuntimeError("Unable to configure the authenticated origin")
 
-    stage_generated_paths(action_path, agents_dir, output_dir)
 
-    if subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode == 0:
-        logger.info("No changes to commit.")
+def open_sync_pull_request(ref: str) -> None:
+    """Push the sync commit to its own branch and open a pull request for it unless one exists."""
+
+    branch = f"agent-sync/{ref}"
+    run_git("push", "--force", "origin", f"HEAD:{branch}")
+
+    if subprocess.run(["gh", "pr", "view", branch], capture_output=True, check=False).returncode == 0:
         return
 
-    run_git("commit", "-m", SYNC_COMMIT_MESSAGE)
+    subprocess.run(
+        [
+            "gh",
+            "pr",
+            "create",
+            "--base",
+            ref,
+            "--head",
+            branch,
+            "--title",
+            "chore: agent sync",
+            "--body",
+            "Automated harness mirroring and resource vendoring update.",
+        ],
+        check=True,
+    )
 
-    if mode == "pull-request":
-        branch = f"agent-sync/{ref}"
-        run_git("push", "--force", "origin", f"HEAD:{branch}")
 
-        existing = subprocess.run(["gh", "pr", "view", branch], capture_output=True, check=False)
+def refresh_if_registry_changed(agents_dir: str, previous_head: str) -> None:
+    """Refresh external resources when the rebase brought in a changed resource registry."""
 
-        if existing.returncode != 0:
-            subprocess.run(
-                [
-                    "gh",
-                    "pr",
-                    "create",
-                    "--base",
-                    ref,
-                    "--head",
-                    branch,
-                    "--title",
-                    "chore: agent sync",
-                    "--body",
-                    "Automated harness mirroring and resource vendoring update.",
-                ],
-                check=True,
-            )
+    registry = str(Path(agents_dir) / "external_resources.json")
+    changed = subprocess.run(["git", "diff", "--quiet", previous_head, "HEAD", "--", registry], check=False)
 
+    if changed.returncode == 0:
         return
+
+    if changed.returncode != 1:
+        raise RuntimeError("Unable to compare external-resource registry revisions")
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent_sync",
+            "refresh-external-resources",
+            "--root",
+            ".",
+            "--agents-dir",
+            agents_dir,
+        ],
+        check=True,
+    )
+
+
+def push_with_rebase(action_path: Path, agents_dir: str, output_dir: str, ref: str) -> None:
+    """Rebase onto the remote, regenerate and push, retrying when another push lands first."""
 
     for attempt in range(1, PUSH_ATTEMPTS + 1):
         previous_head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         run_git("pull", "--rebase", "origin", ref)
 
-        registry = str(Path(agents_dir) / "external_resources.json")
-        changed = subprocess.run(
-            ["git", "diff", "--quiet", previous_head, "HEAD", "--", registry],
-            check=False,
-        )
-
-        if changed.returncode == 1:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "agent_sync",
-                    "refresh-external-resources",
-                    "--root",
-                    ".",
-                    "--agents-dir",
-                    agents_dir,
-                ],
-                check=True,
-            )
-        elif changed.returncode != 0:
-            raise RuntimeError("Unable to compare external-resource registry revisions")
-
+        refresh_if_registry_changed(agents_dir, previous_head)
         mirror_harnesses(agents_dir, output_dir)
-
         stage_generated_paths(action_path, agents_dir, output_dir)
 
-        if subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode != 0:
+        if has_staged_changes():
             head_in_upstream = subprocess.run(
                 ["git", "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"], check=False
             )
 
+            # A rebase that dropped the sync commit leaves HEAD upstream; amend only our own commit.
             if head_in_upstream.returncode == 0:
                 run_git("commit", "-m", SYNC_COMMIT_MESSAGE)
             else:
@@ -153,6 +160,25 @@ def persist_changes(action_path: Path, agents_dir: str, output_dir: str, mode: s
         logger.warning("Push to %s was rejected on attempt %d of %d", ref, attempt, PUSH_ATTEMPTS)
 
     raise RuntimeError(f"Unable to push generated changes to {ref} after {PUSH_ATTEMPTS} attempts")
+
+
+def persist_changes(action_path: Path, agents_dir: str, output_dir: str, mode: str, ref: str) -> None:
+    """Commit and push generated changes in the selected mode."""
+
+    configure_push_access()
+    stage_generated_paths(action_path, agents_dir, output_dir)
+
+    if not has_staged_changes():
+        logger.info("No changes to commit.")
+
+        return
+
+    run_git("commit", "-m", SYNC_COMMIT_MESSAGE)
+
+    if mode == "pull-request":
+        open_sync_pull_request(ref)
+    else:
+        push_with_rebase(action_path, agents_dir, output_dir, ref)
 
 
 if __name__ == "__main__":

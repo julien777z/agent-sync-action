@@ -4,18 +4,18 @@ import tomllib
 
 import pytest
 
-from agent_sync.generation.setting import generate_claude_code_settings
+from agent_sync.generation.settings import generate_claude_code_settings
 from agent_sync.models.output import GeneratedFile, Harness
 from agent_sync.reconciliation import mirror_harnesses
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, settings_dir
+from agent_sync.generation.sources import load_generation_context
 from tests.factories import (
     HooksConfigFactory,
     RuleFrontMatterFactory,
     materialize_hooks,
     materialize_rule,
-    load_context,
 )
 
 
@@ -81,7 +81,7 @@ class TestSettingsGeneration:
             '"features":{"default_mode_request_user_input":true,"experimental-feature":false}}'
         )
 
-        outputs = generate_claude_code_settings(load_context(workspace), Harness.CLAUDE_CODE)
+        outputs = generate_claude_code_settings(load_generation_context(workspace), Harness.CLAUDE_CODE)
 
         assert len(outputs) == 1
         assert isinstance(outputs[0], GeneratedFile)
@@ -98,6 +98,43 @@ class TestSettingsGeneration:
                 "experimental-feature": False,
             },
         }
+
+    def test_shared_command_permissions_render_native_rules(self, workspace: Workspace) -> None:
+        """Translate portable rules and preserve compatible native settings."""
+
+        source = agents_dir(workspace)
+        (source / "permissions.json").write_text(
+            '{"allow":[["npm","run"]],"ask":[["npm","run","check"]],"deny":[["npm","run","check","--watch"]]}'
+        )
+
+        native = {
+            "allow": ["Read", "Bash(npm run:*)"],
+            "deny": ["Bash(npm publish:*)"],
+            "defaultMode": "default",
+        }
+
+        settings_dir(workspace).mkdir()
+        (settings_dir(workspace) / "claude.json").write_text(json.dumps({"permissions": native}))
+
+        mirror_harnesses(workspace, dry_run=False)
+
+        claude = json.loads((workspace.root / ".claude/settings.json").read_text())
+        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
+
+        assert claude["permissions"] == {
+            **native,
+            "ask": ["Bash(npm run check:*)"],
+            "deny": ["Bash(npm publish:*)", "Bash(npm run check --watch:*)"],
+        }
+
+        assert codex.splitlines()[1:] == [
+            'prefix_rule(pattern=["npm", "run"], decision="allow")',
+            'prefix_rule(pattern=["npm", "run", "check"], decision="prompt")',
+            'prefix_rule(pattern=["npm", "run", "check", "--watch"], decision="forbidden")',
+        ]
+
+        assert not (workspace.root / ".cursor").exists()
+        assert mirror_harnesses(workspace, dry_run=True) is False
 
     def test_codex_capacity_overwrites_existing_toml(
         self,

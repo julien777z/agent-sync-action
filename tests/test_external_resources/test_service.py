@@ -7,7 +7,7 @@ from agent_sync.config import ActionConfig
 from agent_sync.external_resources import sync
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.reconciliation import mirror_harnesses
-from agent_sync.models.settings import Workspace
+from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir, output_root
 from tests.factories import (
     ExternalSkillFactory,
@@ -61,7 +61,6 @@ class TestExternalSkillService:
         )
 
         def fake_update_external_skill(
-            resolved_workspace: Workspace,
             skill: ExternalSkill,
             skills_dir: Path,
             dry_run: bool,

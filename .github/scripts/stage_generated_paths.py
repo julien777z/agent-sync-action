@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from agent_sync.generation.artifact import has_generated_notice
+from agent_sync.generation.notice import has_generated_notice
 from agent_sync.models.output import Harness
 
 
@@ -47,6 +47,7 @@ if __name__ == "__main__":
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="Stage Agent Sync-owned outputs in a consumer checkout."
     )
+
     parser.add_argument("--agents-dir", required=True)
     parser.add_argument("--output-dir", required=True)
     arguments: argparse.Namespace = parser.parse_args()

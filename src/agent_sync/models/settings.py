@@ -1,12 +1,13 @@
 import json
 import tomllib
-from pathlib import Path
-from typing import Self
+from typing import Annotated, Final
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from agent_sync.models.output import Harness
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline, escapes_base_directory
+from agent_sync.utils import AgentSyncError, ensure_trailing_newline
+
+COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
 
 class PlatformSettings(BaseModel):
@@ -15,6 +16,22 @@ class PlatformSettings(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
 
     model: str | None = None
+
+
+class ClaudePermissions(BaseModel):
+    """Validate native Claude rule lists while preserving other permission settings."""
+
+    model_config = ConfigDict(extra="allow", strict=True)
+
+    allow: list[str] = Field(default_factory=list)
+    ask: list[str] = Field(default_factory=list)
+    deny: list[str] = Field(default_factory=list)
+
+
+class ClaudeSettings(PlatformSettings):
+    """Validate Claude Code settings consumed by the generator."""
+
+    permissions: ClaudePermissions = Field(default_factory=ClaudePermissions)
 
 
 class CodexSettings(BaseModel):
@@ -75,46 +92,35 @@ class AgentModelOverride(BaseModel):
                 return None
 
 
+type CommandToken = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:/-]+$")]
+type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
+
+
+class CommandPermissions(BaseModel):
+    """Validate portable shell command rules."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    allow: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+
+    @field_validator("allow", "ask", "deny")
+    @classmethod
+    def validate_unique_prefixes(cls, prefixes: list[CommandPrefix]) -> list[CommandPrefix]:
+        """Reject duplicate prefixes within one decision."""
+
+        if len({tuple(prefix) for prefix in prefixes}) != len(prefixes):
+            raise ValueError("Command prefixes must be unique per decision")
+
+        return prefixes
+
+
 class SourceConfig(BaseModel):
     """Hold all validated source settings and model overrides."""
 
     model_config = ConfigDict(frozen=True)
 
-    settings: dict[Harness, PlatformSettings | CodexSettings]
+    settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings]
     model_overrides: dict[str, AgentModelOverride]
-
-
-class Workspace(BaseModel):
-    """Describe one repository and its canonical agent source directory."""
-
-    model_config = ConfigDict(frozen=True)
-
-    root: Path = Field(default_factory=Path.cwd)
-    agents_dirname: str = ".agents"
-    output_dirname: str = ""
-
-    @field_validator("output_dirname")
-    @classmethod
-    def validate_output_dirname(cls, value: str) -> str:
-        """Require generated harness trees to stay inside the repository."""
-
-        if escapes_base_directory(Path(value)):
-            raise ValueError("Generated output directory must be a relative path inside the repository")
-
-        return value
-
-    @model_validator(mode="after")
-    def validate_output_avoids_read_sources(self) -> Self:
-        """Require generated harness trees to sit outside every directory the run reads."""
-
-        if not self.output_dirname:
-            return self
-
-        output = Path(self.output_dirname)
-        enclosing = {output, *output.parents}
-        source_names = ("skills", "agents", "rules", "hooks", "settings", "models", "resources")
-
-        if enclosing & {Path(self.agents_dirname) / name for name in source_names}:
-            raise ValueError("Generated output directory must sit outside the directories a run reads")
-
-        return self
+    permissions: CommandPermissions | None = None

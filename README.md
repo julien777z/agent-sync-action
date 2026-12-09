@@ -76,6 +76,7 @@ jobs:
 | `project.md` | Optional project guidance placed after always-on rules in `AGENTS.md`. |
 | `rules/` | Rules placed in `AGENTS.md` when always-on, or mirrored to Claude Code and Cursor when scoped. |
 | `settings/` | Harness settings and default model configuration. |
+| `permissions.json` | Shared shell command prefixes for Claude Code and Codex. |
 | `skills/` | Skill directories mirrored to each harness, grouped in folders when you want them sorted. |
 | `external_resources.json` | Registry of external skills and reference directories that Agent Sync can update. |
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
@@ -108,6 +109,14 @@ by. A directory holding a `SKILL.md` is a skill and everything beside it belongs
 anything else is a grouping folder and is searched for skills. The folders never reach a harness:
 each skill still mirrors to `skills/<name>`, so its name stays unique across the whole tree and a
 grouping folder cannot namespace two skills apart.
+
+A grouping folder can be a symlink to another tree of skills, such as
+`.agents/skills/shared -> ../../shared-checkout/.agents/skills`. Every skill inside it mirrors like a
+local one, and a linked folder holding no skill is skipped. A link that resolves to a folder
+already being searched, or to one enclosing it, is rejected. When a skill name is found more than
+once and at least one copy sits inside a linked folder, every copy of that name is left out with a
+warning naming each path, and the remaining skills still mirror. A name defined twice outside
+linked folders is an error.
 
 ## Inputs
 
@@ -262,17 +271,70 @@ relative to `__file__`. Choose any entrypoint filename in `command`; Agent Sync 
 folder without guessing which file to execute.
 Python bytecode caches are excluded from the source tree being mirrored.
 
-Registration is shared; input JSON, tool names, matcher semantics, outputs and lifecycle timing
+With the default protocol, input JSON, tool names, matcher semantics, outputs and lifecycle timing
 are owned by each harness. Write the entrypoint for the events it handles using the
 [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), and
 [Cursor](https://cursor.com/docs/hooks) contracts. For example, Cursor session hooks apply to local
-IDE sessions, while its cloud agents do not expose that same session lifecycle. Agent Sync does
-not add a runtime wrapper or normalize hook payloads.
+IDE sessions, while its cloud agents do not expose that same session lifecycle.
+
+Use `{{harness}}` in a command where the script needs the name of the calling harness. It expands
+to `claude`, `codex`, or `cursor`.
+
+Set `"protocol": "shared"` on a command hook to use one JSON input and output contract across
+harnesses. The generated command requires Python 3.9 or later. The handler receives the event name
+in `hook_event_name`, the conversation ID in `session_id`, and the available actions in
+`hook_capabilities`. Input also includes event-specific fields such as `prompt`, `tool_input`, or
+`stop_hook_active` when supplied by the harness. `agent_sync` includes `harness`, `project_dir`,
+and any `edited_files` reported by supported post-tool edit events. The shared protocol keeps
+native registration, including matcher syntax and trust review.
+
+Write no output or `{}` to proceed. Where the event advertises the action, return
+`{"decision":"block","reason":"..."}`, `{"decision":"ask","reason":"..."}`,
+`{"additional_context":"..."}`, or `{"user_message":"..."}`. The runtime translates those
+fields into native hook responses. A shared prompt or pre-tool handler that fails stops its
+pending action.
 
 Pointing commands to canonical scripts through the Git root keeps them usable from subdirectories
 and with custom source or output directories. Adjust the canonical path when using `agents-dir`.
-Relocated outputs must be installed where the harness discovers them. Codex project hooks require
-a trusted project and review of the hook definition; Agent Sync leaves native trust review to Codex.
+Relocated outputs must be installed where the harness discovers them.
+
+Some harnesses run project hooks only after the user approves them; today that is Codex, which also
+requires the project to be trusted. Agent Sync leaves that review to the harness unless the owner of
+`.agents/` approves the registered hooks by setting `approved` in `hooks.json`:
+
+```json
+{
+  "approved": true,
+  "hooks": { "SessionStart": [] }
+}
+```
+
+Each `mirror-harnesses` run that writes, rather than a dry run, then records that approval through
+each harness's own approval mechanism, for the user running it. In Codex, Agent Sync uses the
+installed `codex` app server to list the hooks Codex loads for the repository root. When every hook
+in the generated `.codex/hooks.json` is already loaded and trusted, nothing is written; otherwise
+Agent Sync trusts the root as a project and approves each unapproved hook at its current definition,
+and fails when Codex does not end up loading and trusting each of them. Where a harness is not
+installed, its approval is skipped. `approved` defaults to `false` and is never written to a
+generated registration.
+
+### Shared Command Permissions
+
+Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
+a literal argument prefix:
+
+```json
+{
+  "allow": [["npm", "run", "check"]],
+  "ask": [["npm", "install"]],
+  "deny": [["npm", "publish"]]
+}
+```
+
+Agent Sync writes supported rules to Claude Code settings and Codex exec policy. Harnesses that
+cannot express a rule omit it. The canonical file keeps the rule for any adapter that adds support.
+If rules overlap, deny takes precedence over ask, and ask over allow. Codex allow rules run
+matching commands outside its sandbox, so keep grants scoped to trusted commands and workspaces.
 
 ## External Skills
 
@@ -302,6 +364,9 @@ For example, this installs the
 - `name`: skill name, used locally unless `skill_name_override` is set.
 - `repo`: source GitHub repository in `owner/repo` form.
 - `skill`: upstream slug when it differs from `name`.
+- `source_path`: optional path to the exact upstream skill directory relative to the repository,
+  useful when a repository has multiple copies of a skill. The directory must contain its
+  `SKILL.md` and may not contain symlinks.
 - `category`: optional grouping path under `.agents/skills/`, with `/` between nested categories.
   Omitted, the skill sits at the top level. Each refresh installs the skill in this category and
   moves it here from anywhere else in the tree.

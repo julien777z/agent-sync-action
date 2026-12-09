@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from agent_sync.utils import AgentSyncError
-from agent_sync.skills import discover_skill_directories, locate_skill_by_name
+from agent_sync.skill_tree import discover_skill_directories, locate_skill_by_name
 
 
 class TestSkillTree:
@@ -29,14 +29,29 @@ class TestSkillTree:
         with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
             discover_skill_directories(skills_dir)
 
-    def test_a_linked_folder_never_recurses(self, tmp_path: Path) -> None:
+    def test_linked_groups_cannot_cycle(self, tmp_path: Path) -> None:
         """Test that a cycle through a linked folder is refused instead of exhausting the stack."""
 
         skills_dir = tmp_path / "skills"
         skills_dir.mkdir()
         (skills_dir / "loop").symlink_to(skills_dir, target_is_directory=True)
 
-        with pytest.raises(AgentSyncError, match="Missing SKILL.md"):
+        with pytest.raises(AgentSyncError, match="links back"):
             discover_skill_directories(skills_dir)
 
         assert locate_skill_by_name(skills_dir, "anything") is None
+
+    def test_mirroring_discovers_skills_in_a_linked_group(self, tmp_path: Path) -> None:
+        """Discover linked skills without treating them as installed local resources."""
+
+        skills_dir = tmp_path / "skills"
+        skills_dir.mkdir()
+        shared = tmp_path / "shared"
+        (shared / "wanted").mkdir(parents=True)
+        (shared / "wanted/SKILL.md").write_text("---\nname: wanted\n---\n")
+        (shared / "empty").mkdir()
+        linked = skills_dir / "linked"
+        linked.symlink_to(shared, target_is_directory=True)
+
+        assert discover_skill_directories(skills_dir) == [linked / "wanted"]
+        assert locate_skill_by_name(skills_dir, "wanted") is None

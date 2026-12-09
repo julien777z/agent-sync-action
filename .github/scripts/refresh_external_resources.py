@@ -4,6 +4,14 @@ from pathlib import Path
 import subprocess
 
 
+def object_exists(revision: str) -> bool:
+    """Report whether a Git object name resolves in this checkout."""
+
+    return (
+        subprocess.run(["git", "cat-file", "-e", revision], capture_output=True, check=False).returncode == 0
+    )
+
+
 def registry_changed(agents_dir: str, before: str, current: str) -> bool:
     """Check whether the registered resource list changed in a push."""
 
@@ -23,33 +31,20 @@ def registry_changed(agents_dir: str, before: str, current: str) -> bool:
     registry = f"{prefix.stdout.strip()}external_resources.json"
 
     if set(before) == {"0"}:
-        present = subprocess.run(
-            ["git", "cat-file", "-e", f"{current}:{registry}"],
-            capture_output=True,
-            check=False,
-        )
+        return object_exists(f"{current}:{registry}")
 
-        return present.returncode == 0
-
-    previous = subprocess.run(
-        ["git", "cat-file", "-e", f"{before}^{{commit}}"], capture_output=True, check=False
-    )
-
-    if previous.returncode != 0:
+    if not object_exists(f"{before}^{{commit}}"):
         subprocess.run(["git", "fetch", "--depth=1", "origin", before], capture_output=True, check=False)
 
-        previous = subprocess.run(
-            ["git", "cat-file", "-e", f"{before}^{{commit}}"], capture_output=True, check=False
-        )
-
-    if previous.returncode != 0:
-        return False
+        if not object_exists(f"{before}^{{commit}}"):
+            return False
 
     changed = subprocess.run(
         ["git", "diff", "--name-only", "-z", before, current],
         capture_output=True,
         check=True,
     )
+
     return registry.encode() in changed.stdout.split(b"\0")
 
 
@@ -57,6 +52,7 @@ if __name__ == "__main__":
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="Decide whether external resources need refreshing."
     )
+
     parser.add_argument("--agents-dir", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--current", required=True)

@@ -40,6 +40,15 @@ def install_skill(
 
     normalize_upstream_front_matter(source_root)
 
+    if skill.source_path is not None:
+        document = source_root / "SKILL.md"
+        front_matter, _ = parse_markdown(
+            document.read_text(encoding="utf-8"), SkillFrontMatter, str(document)
+        )
+
+        if front_matter.name != skill.upstream_skill:
+            raise RuntimeError(f"{document} must declare the selected skill {skill.upstream_skill!r}")
+
     command = [
         "npx",
         "--yes",
@@ -140,6 +149,15 @@ def locate_skill_directory(
 
     if canonical_document in documents:
         return canonical_document.parent
+
+    root_document = search_root / "SKILL.md"
+    if root_document in documents:
+        front_matter, _ = parse_markdown(
+            root_document.read_text(encoding="utf-8"), SkillFrontMatter, str(root_document)
+        )
+
+        if front_matter.name == name:
+            return search_root
 
     directory_matches = [document.parent for document in documents if document.parent.name == name]
 
