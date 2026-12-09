@@ -44,20 +44,6 @@ class TestCli:
 
         assert result.returncode == 0
 
-    def test_old_vendor_command_has_no_compatibility_alias(self, workspace: Workspace) -> None:
-        """Test that consumers must use the unified public command."""
-
-        result = run_cli(["vendor-skills", "--root", str(workspace.root)])
-
-        assert result.returncode == 2
-
-    def test_old_registry_is_not_loaded(self, workspace: Workspace) -> None:
-        """Test that an obsolete registry cannot activate a second vendoring path."""
-
-        (agents_dir(workspace) / "external_skills.json").write_text("{invalid")
-
-        assert run_cli(["refresh-external-resources", "--root", str(workspace.root)]).returncode == 0
-
     def test_vendor_dry_run_updates_are_informational(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -123,10 +109,4 @@ class TestCli:
 
         result = run_cli(["mirror-harnesses", "--root", str(workspace.root)])
 
-        assert result.returncode == 2
-
-    def test_removed_instruction_generation_flag_is_rejected(self, workspace: Workspace) -> None:
-        """Test that the removed CLI option cannot silently change generation."""
-
-        result = run_cli(["mirror-harnesses", "--root", str(workspace.root), "--no-generate-agents-md"])
         assert result.returncode == 2

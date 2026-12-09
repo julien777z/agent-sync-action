@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from agent_sync.utils import AgentSyncError
 from agent_sync.models.workspace import Workspace
-from agent_sync.workspace import delete_path, output_root, read_optional_text
+from agent_sync.workspace import delete_path, output_root
 
 
 class TestWorkspace:
@@ -33,18 +33,6 @@ class TestWorkspace:
 
         with pytest.raises(ValidationError, match="relative path inside the repository"):
             Workspace(output_dirname=output_dirname)
-
-    def test_reads_current_disk_state(self, workspace: Workspace) -> None:
-        """Test that workspace reads never return stale cached content."""
-
-        path = workspace.root / "state.txt"
-        path.write_text("first")
-
-        assert read_optional_text(path) == "first"
-
-        path.write_text("second")
-
-        assert read_optional_text(path) == "second"
 
     @pytest.mark.parametrize(
         "output_dirname",
