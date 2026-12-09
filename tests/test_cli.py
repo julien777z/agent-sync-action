@@ -71,7 +71,7 @@ class TestCli:
 
         assert exit_result.value.code == 0
 
-    def test_mirror_dry_run_returns_exit_code_one_for_differences(
+    def test_dry_run_differences_exit_one(
         self,
         workspace: Workspace,
     ) -> None:
@@ -82,7 +82,7 @@ class TestCli:
 
         assert result.returncode == 1
 
-    def test_output_directory_outside_the_repository_returns_exit_code_two(
+    def test_escaping_output_directory_exits_two(
         self,
         workspace: Workspace,
     ) -> None:

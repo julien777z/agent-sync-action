@@ -48,7 +48,7 @@ class TestSkillGeneration:
     @pytest.mark.parametrize(
         "second_copy", ["member-b/skills", ".agents/skills/local"], ids=["linked", "local"]
     )
-    def test_a_name_shared_with_a_linked_tree_is_skipped(
+    def test_name_shared_with_linked_tree_is_skipped(
         self,
         workspace: Workspace,
         caplog: pytest.LogCaptureFixture,
