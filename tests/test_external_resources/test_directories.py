@@ -60,16 +60,12 @@ class TestExternalResources:
         )
         calls: list[tuple[str, bool]] = []
 
-        def update_skill(
-            resolved_workspace: Workspace,
-            entry: ExternalSkill,
-            skills_dir: Path,
-            dry_run: bool,
-            config: ActionConfig,
-        ) -> bool:
-            assert resolved_workspace == workspace
+        def update_skill(entry: ExternalSkill, skills_dir: Path, dry_run: bool, config: ActionConfig) -> bool:
+            """Record one skill update."""
+
             assert skills_dir == agents_dir(workspace) / "skills"
             calls.append((entry.kind, dry_run))
+
             return True
 
         def update_directory(resolved_workspace: Workspace, entry: ExternalDirectory, dry_run: bool) -> bool:

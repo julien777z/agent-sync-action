@@ -61,7 +61,6 @@ class TestExternalSkillService:
         )
 
         def fake_update_external_skill(
-            resolved_workspace: Workspace,
             skill: ExternalSkill,
             skills_dir: Path,
             dry_run: bool,

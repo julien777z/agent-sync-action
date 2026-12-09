@@ -43,9 +43,7 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
 
     for resource in updatable_resources:
         if isinstance(resource, ExternalSkill):
-            changed = update_external_skill(
-                workspace, resource, agents_dir(workspace) / "skills", dry_run, config
-            )
+            changed = update_external_skill(resource, agents_dir(workspace) / "skills", dry_run, config)
             name = resource.local_name
         else:
             changed = update_external_directory(workspace, resource, dry_run)
