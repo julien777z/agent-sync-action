@@ -76,6 +76,8 @@ class GenerationContext(BaseModel):
     hooks: tuple[HookSource, ...]
     hook_config: HooksConfig | None = None
     instructions: str
+    # Skill scripts render only for one installation whose absolute skills root is known.
+    installed_skills_root: Path | None = None
 
 
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]

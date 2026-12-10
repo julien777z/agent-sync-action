@@ -1,6 +1,7 @@
 import json
 import tomllib
-from typing import Annotated, Final
+from pathlib import PurePosixPath
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -92,8 +93,39 @@ class AgentModelOverride(BaseModel):
                 return None
 
 
-type CommandToken = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:/-]+$")]
+COMMAND_TOKEN_PATTERN: Final[str] = r"^[a-zA-Z0-9_.:/-]+$"
+
+type CommandToken = Annotated[str, StringConstraints(pattern=COMMAND_TOKEN_PATTERN)]
 type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
+type CommandDecision = Literal["allow", "ask", "deny"]
+
+COMMAND_DECISIONS: Final[tuple[CommandDecision, ...]] = ("allow", "ask", "deny")
+
+
+class SkillScriptCommand(BaseModel):
+    """Validate a command that runs one script from a mirrored skill, wherever the skill is installed."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    skill: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+    script: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$")]
+    interpreter: list[CommandToken] = Field(default_factory=list[CommandToken])
+    arguments: list[CommandToken] = Field(default_factory=list[CommandToken])
+
+    @field_validator("script")
+    @classmethod
+    def validate_script_inside_skill(cls, script: str) -> str:
+        """Require a path that names a file below the skill directory."""
+
+        if {".", ".."} & set(PurePosixPath(script).parts):
+            raise ValueError("A skill script path cannot contain '.' or '..' segments")
+
+        return script
+
+    def command(self, installed_script: str) -> list[str]:
+        """Return the argument prefix that runs this script from its installed path."""
+
+        return [*self.interpreter, installed_script, *self.arguments]
 
 
 class CommandPermissions(BaseModel):
@@ -101,19 +133,43 @@ class CommandPermissions(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    allow: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    allow: list[CommandPrefix | SkillScriptCommand] = Field(
+        default_factory=list[CommandPrefix | SkillScriptCommand]
+    )
+
     ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
     deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
 
     @field_validator("allow", "ask", "deny")
     @classmethod
-    def validate_unique_prefixes(cls, prefixes: list[CommandPrefix]) -> list[CommandPrefix]:
-        """Reject duplicate prefixes within one decision."""
+    def validate_unique_prefixes[T: list[CommandToken] | SkillScriptCommand](
+        cls, entries: list[T]
+    ) -> list[T]:
+        """Reject duplicate entries within one decision."""
 
-        if len({tuple(prefix) for prefix in prefixes}) != len(prefixes):
+        keys = {tuple(entry) if isinstance(entry, list) else entry.model_dump_json() for entry in entries}
+
+        if len(keys) != len(entries):
             raise ValueError("Command prefixes must be unique per decision")
 
-        return prefixes
+        return entries
+
+    def entries(self, decision: CommandDecision) -> list[list[str] | SkillScriptCommand]:
+        """Return one decision's entries."""
+
+        match decision:
+            case "allow":
+                return list(self.allow)
+            case "ask":
+                return list(self.ask)
+            case "deny":
+                return list(self.deny)
+
+    @property
+    def skill_scripts(self) -> list[SkillScriptCommand]:
+        """Return every entry that names a skill's script."""
+
+        return [entry for entry in self.allow if isinstance(entry, SkillScriptCommand)]
 
 
 class SourceConfig(BaseModel):

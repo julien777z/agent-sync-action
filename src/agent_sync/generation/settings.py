@@ -1,32 +1,75 @@
 import json
+import re
 from pathlib import Path
+from typing import Final
 
 from agent_sync.generation.hooks import render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
+from agent_sync.generation.sources import canonical_skill_script, load_generation_context
 from agent_sync.models.generation import GenerationContext
+from agent_sync.models.workspace import Workspace
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
 from agent_sync.models.settings import (
+    COMMAND_DECISIONS,
     COMMAND_PERMISSIONS_FILENAME,
+    COMMAND_TOKEN_PATTERN,
     ClaudePermissions,
     ClaudeSettings,
     CodexSettings,
-    CommandPermissions,
+    CommandDecision,
+    SkillScriptCommand,
 )
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
+CODEX_DECISIONS: Final[dict[CommandDecision, str]] = {"allow": "allow", "ask": "prompt", "deny": "forbidden"}
 
-def add_claude_command_rules(native: ClaudePermissions, permissions: CommandPermissions) -> ClaudePermissions:
+
+def installed_skill_script(context: GenerationContext, entry: SkillScriptCommand, skills_root: Path) -> str:
+    """Return the path a harness shows for a skill script, proven to be the canonical file."""
+
+    installed = skills_root / entry.skill / entry.script
+
+    if installed.resolve() != canonical_skill_script(entry, context.skills):
+        raise AgentSyncError(f"{installed} is not the canonical {entry.script} of skill {entry.skill!r}")
+
+    if not re.fullmatch(COMMAND_TOKEN_PATTERN, str(installed)):
+        raise AgentSyncError(f"{installed} has characters a command rule cannot match exactly")
+
+    return str(installed)
+
+
+def command_prefixes(context: GenerationContext, decision: CommandDecision) -> list[list[str]]:
+    """Return one decision's argument prefixes, with skill scripts only for a known installation."""
+
+    permissions = context.source_config.permissions
+    root = context.installed_skills_root
+
+    if permissions is None:
+        return []
+
+    prefixes: list[list[str]] = []
+
+    for entry in permissions.entries(decision):
+        if not isinstance(entry, SkillScriptCommand):
+            prefixes.append(entry)
+        elif root is not None:
+            prefixes.append(entry.command(installed_skill_script(context, entry, root)))
+
+    return prefixes
+
+
+def add_claude_command_rules(native: ClaudePermissions, context: GenerationContext) -> ClaudePermissions:
     """Append each shared command prefix to Claude Code's native Bash rule of the same decision."""
 
     rules = {
-        decision: list(dict.fromkeys([*existing, *(f"Bash({' '.join(prefix)}:*)" for prefix in prefixes)]))
-        for decision, existing, prefixes in (
-            ("allow", native.allow, permissions.allow),
-            ("ask", native.ask, permissions.ask),
-            ("deny", native.deny, permissions.deny),
+        decision: list(
+            dict.fromkeys(
+                [*getattr(native, decision), *(f"Bash({' '.join(prefix)}:*)" for prefix in prefixes)]
+            )
         )
-        if prefixes
+        for decision in COMMAND_DECISIONS
+        if (prefixes := command_prefixes(context, decision))
     }
 
     return native.model_copy(update=rules)
@@ -63,7 +106,7 @@ def generate_claude_code_settings(context: GenerationContext, harness: Harness) 
 
     if permissions is not None:
         settings = settings.model_copy(
-            update={"permissions": add_claude_command_rules(settings.permissions, permissions)}
+            update={"permissions": add_claude_command_rules(settings.permissions, context)}
         )
 
     values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
@@ -115,20 +158,14 @@ def generate_codex_config(context: GenerationContext, harness: Harness) -> list[
 def generate_codex_command_rules(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Render the shared command permissions as Codex prefix rules."""
 
-    permissions = context.source_config.permissions
-
-    if permissions is None:
-        return []
-
     rules = [
-        f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
-        for decision, prefixes in (
-            ("allow", permissions.allow),
-            ("prompt", permissions.ask),
-            ("forbidden", permissions.deny),
-        )
-        for prefix in prefixes
+        f'prefix_rule(pattern={json.dumps(prefix)}, decision="{CODEX_DECISIONS[decision]}")'
+        for decision in COMMAND_DECISIONS
+        for prefix in command_prefixes(context, decision)
     ]
+
+    if not rules:
+        return []
 
     return [
         GeneratedFile(
@@ -145,3 +182,19 @@ def generate_codex_settings(context: GenerationContext, harness: Harness) -> lis
     """Generate Codex's configuration and its shared command rules."""
 
     return [*generate_codex_config(context, harness), *generate_codex_command_rules(context, harness)]
+
+
+def render_command_rules(workspace: Workspace, harness: Harness, skills_root: Path) -> str:
+    """Render the file holding one harness's shared command rules for one skills installation."""
+
+    if not skills_root.is_absolute() or ".." in skills_root.parts:
+        raise AgentSyncError(f"The skills root must be an absolute path without '..': {skills_root}")
+
+    context = load_generation_context(workspace).model_copy(update={"installed_skills_root": skills_root})
+    generate = (
+        generate_claude_code_settings if harness is Harness.CLAUDE_CODE else generate_codex_command_rules
+    )
+
+    return "".join(
+        output.content for output in generate(context, harness) if isinstance(output, GeneratedFile)
+    )

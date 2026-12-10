@@ -6,6 +6,8 @@ from pydantic import ValidationError
 
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources.sync import sync_external_resources
+from agent_sync.generation.settings import render_command_rules
+from agent_sync.models.output import Harness
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
@@ -13,8 +15,8 @@ from agent_sync.utils import AgentSyncError
 logger = logging.getLogger(__name__)
 
 
-def add_workspace_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add common workspace and dry-run options to a command parser."""
+def add_source_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the repository and canonical source options to a command parser."""
 
     parser.add_argument(
         "--root",
@@ -27,6 +29,12 @@ def add_workspace_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Canonical source directory (default: $AGENT_SYNC_AGENTS_DIR or .agents).",
     )
+
+
+def add_workspace_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add common workspace and dry-run options to a command parser."""
+
+    add_source_arguments(parser)
 
     parser.add_argument(
         "--dry-run",
@@ -67,6 +75,26 @@ def create_parser() -> argparse.ArgumentParser:
     )
     add_workspace_arguments(resource_parser)
 
+    rules_parser = commands.add_parser(
+        "render-command-rules",
+        help="Print one harness's shared command rules for skills installed at an absolute skills root.",
+    )
+    add_source_arguments(rules_parser)
+
+    rules_parser.add_argument(
+        "--harness",
+        required=True,
+        choices=[Harness.CLAUDE_CODE.value, Harness.CODEX.value],
+        help="Harness whose native rules to print: Claude Code's settings.json or Codex's rules file.",
+    )
+
+    rules_parser.add_argument(
+        "--skills-root",
+        required=True,
+        type=Path,
+        help="Absolute skills directory as the harness shows it to the agent, without resolving links.",
+    )
+
     return parser
 
 
@@ -85,6 +113,9 @@ if __name__ == "__main__":
 
         if parsed.command == "mirror-harnesses":
             differences_found = mirror_harnesses(workspace, parsed.dry_run)
+        elif parsed.command == "render-command-rules":
+            print(render_command_rules(workspace, Harness(parsed.harness), parsed.skills_root), end="")
+            differences_found = False
         else:
             sync_external_resources(workspace, parsed.dry_run, config)
             differences_found = False

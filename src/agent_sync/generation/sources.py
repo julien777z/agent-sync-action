@@ -16,6 +16,7 @@ from agent_sync.models.settings import (
     CodexSettings,
     CommandPermissions,
     PlatformSettings,
+    SkillScriptCommand,
     SourceConfig,
 )
 from agent_sync.models.workspace import Workspace
@@ -153,6 +154,33 @@ def load_skills(workspace: Workspace) -> list[SkillSource]:
     return sources
 
 
+def canonical_skill_script(entry: SkillScriptCommand, skills: tuple[SkillSource, ...]) -> Path:
+    """Return the canonical file a skill-script entry names, rejecting a missing or escaping one."""
+
+    source = next((skill for skill in skills if skill.slug == entry.skill), None)
+
+    if source is None:
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} names skill {entry.skill!r}, which is not mirrored"
+        )
+
+    skill_directory = source.directory.resolve()
+    script = (source.directory / entry.script).resolve()
+
+    if skill_directory not in script.parents or not script.is_file():
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} names {entry.script!r}, which is not a file in skill {entry.skill!r}"
+        )
+
+    if not entry.interpreter and not script.stat().st_mode & 0o111:
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} runs {entry.script!r} of skill {entry.skill!r} directly, "
+            "but it is not executable; name its interpreter"
+        )
+
+    return script
+
+
 def load_markdown_sources[T: BaseModel](
     workspace: Workspace, directory_name: str, model: type[T]
 ) -> list[tuple[Path, str, T, str]]:
@@ -184,7 +212,12 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
 
     source_config = load_source_config(workspace)
     hooks, hook_config = load_hooks(workspace)
-    skills = load_skills(workspace)
+    skills = tuple(load_skills(workspace))
+
+    if source_config.permissions is not None:
+        for entry in source_config.permissions.skill_scripts:
+            canonical_skill_script(entry, skills)
+
     agents = [
         AgentSource(slug=slug, path=path, front_matter=front_matter, body=body)
         for path, slug, front_matter, body in load_markdown_sources(workspace, "agents", AgentFrontMatter)
@@ -205,7 +238,7 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
     return GenerationContext(
         workspace=workspace,
         source_config=source_config,
-        skills=tuple(skills),
+        skills=skills,
         agents=tuple(agents),
         rules=tuple(rules),
         hooks=tuple(hooks),

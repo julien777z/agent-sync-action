@@ -76,7 +76,7 @@ jobs:
 | `project.md` | Optional project guidance placed after always-on rules in `AGENTS.md`. |
 | `rules/` | Rules placed in `AGENTS.md` when always-on, or mirrored to Claude Code and Cursor when scoped. |
 | `settings/` | Harness settings and default model configuration. |
-| `permissions.json` | Shared shell command prefixes for Claude Code and Codex. |
+| `permissions.json` | Shared shell command prefixes and skill scripts for Claude Code and Codex. |
 | `skills/` | Skill directories mirrored to each harness, grouped in folders when you want them sorted. |
 | `external_resources.json` | Registry of external skills and reference directories that Agent Sync can update. |
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
@@ -335,6 +335,52 @@ Agent Sync writes supported rules to Claude Code settings and Codex exec policy.
 cannot express a rule omit it. The canonical file keeps the rule for any adapter that adds support.
 If rules overlap, deny takes precedence over ask, and ask over allow. Codex allow rules run
 matching commands outside its sandbox, so keep grants scoped to trusted commands and workspaces.
+
+#### Skill Scripts
+
+An `allow` entry can also name a script inside one of your skills, by its path relative to the
+skill directory:
+
+```json
+{
+  "allow": [
+    {
+      "skill": "use-browser",
+      "script": "scripts/browser.py",
+      "interpreter": ["python3"],
+      "arguments": []
+    }
+  ]
+}
+```
+
+- `skill`: a skill under `.agents/skills/`.
+- `script`: a file inside that skill. It must stay inside the skill directory after links resolve.
+- `interpreter`: optional arguments placed before the script, such as `["python3"]` or
+  `["uv", "run"]`. Omit it to run the script directly, which requires the script to be executable.
+- `arguments`: optional leading arguments after the script. Any further arguments still match.
+
+Every run fails when the skill or the file is missing. Only `allow` accepts skill scripts.
+
+Each rule names the script's absolute installed path, such as
+`python3 /home/me/.claude/skills/use-browser/scripts/browser.py`. It never uses a wildcard, so it
+does not match inline code like `python3 -c '…' …/browser.py` or another script with the same name.
+The absolute path differs for every checkout and profile, so the committed harness files leave
+skill scripts out. An installer that links the skills into a profile renders that profile's rules:
+
+```bash
+python -m agent_sync render-command-rules --root . --harness claude --skills-root "$HOME/.claude/skills"
+python -m agent_sync render-command-rules --root . --harness codex --skills-root "$HOME/.codex/skills"
+```
+
+For Claude Code the command prints the complete generated `settings.json`; for Codex it prints the
+complete `agent-sync-permissions.rules` file. Pass `--skills-root` as the harness shows it to the
+agent, without resolving links, because rules match the literal path. Each installed script must
+resolve to the canonical file, and its path may only contain letters, digits, `_`, `.`, `:`, `/` and
+`-`. Cursor has no command rules, so it gets none.
+
+An allowed script runs without a prompt, so anyone who can change the script can run code through
+it. In Codex that code runs outside the sandbox.
 
 ## External Skills
 

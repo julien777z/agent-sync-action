@@ -110,3 +110,21 @@ class TestCli:
         result = run_cli(["mirror-harnesses", "--root", str(workspace.root)])
 
         assert result.returncode == 2
+
+    def test_render_command_rules_prints_one_harness_file(self, workspace: Workspace) -> None:
+        """Test that the rules command prints Codex's rules file and refuses a harness without command rules."""
+
+        (agents_dir(workspace) / "permissions.json").write_text('{"allow":[["npm","test"]]}')
+        command = [
+            "render-command-rules",
+            "--root",
+            str(workspace.root),
+            "--skills-root",
+            str(workspace.root),
+        ]
+
+        codex = run_cli([*command, "--harness", "codex"])
+
+        assert codex.returncode == 0
+        assert codex.stdout.splitlines()[1:] == ['prefix_rule(pattern=["npm", "test"], decision="allow")']
+        assert run_cli([*command, "--harness", "cursor"]).returncode == 2
