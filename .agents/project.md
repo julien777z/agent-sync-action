@@ -3,8 +3,10 @@
 ## Canonical Configuration
 
 Define each shared capability once in `.agents/` using provider-neutral fields. Harness adapters
-translate each supported part into discoverable native configuration and silently omit parts the
-harness cannot express. Keep those parts in the canonical source so adding adapter support later
+translate each supported part into discoverable native configuration. Declare whatever differs by
+harness once per item, as one model with a field for every harness holding what that harness does,
+or `None` where it cannot express the item, which it silently omits; never as a constant, map or
+branch kept for one harness. Keep those parts in the canonical source so adding adapter support later
 requires no configuration changes. Extend the canonical schema and adapters whenever Agent Sync
 can represent a capability. Preserve native trust and approval requirements: Agent Sync approves
 hooks only when the canonical hooks config sets `approved`, and records that approval through each
