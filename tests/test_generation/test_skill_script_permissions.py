@@ -14,7 +14,7 @@ from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir
 from tests.factories import SkillFrontMatterFactory, materialize_skill
 
-SCRIPT_ENTRY = {"skill": "sample-skill", "script": "scripts/browser.py", "interpreter": ["python3"]}
+SCRIPT_ENTRY = {"skill": "sample-skill", "script": "scripts/collect.py", "interpreter": ["python3"]}
 
 
 def write_permissions(workspace: Workspace, allow: list[object]) -> None:
@@ -28,9 +28,9 @@ def materialize_script_skill(workspace: Workspace) -> Path:
 
     skill = agents_dir(workspace) / "skills/sample-skill"
     materialize_skill(skill / "SKILL.md", SkillFrontMatterFactory.build())
-    script = skill / "scripts/browser.py"
+    script = skill / "scripts/collect.py"
     script.parent.mkdir()
-    script.write_text("print('browser')\n")
+    script.write_text("print('collect')\n")
 
     return script
 
@@ -96,7 +96,7 @@ class TestSkillScriptPermissions:
         materialize_script_skill(workspace)
         write_permissions(workspace, [["npm", "test"], {**SCRIPT_ENTRY, "arguments": ["open"]}])
         root = install_profile(workspace, tmp_path)
-        script = f"{root}/sample-skill/scripts/browser.py"
+        script = f"{root}/sample-skill/scripts/collect.py"
 
         match harness:
             case Harness.CLAUDE_CODE:
@@ -127,8 +127,8 @@ class TestSkillScriptPermissions:
         write_permissions(workspace, [SCRIPT_ENTRY])
         root = install_profile(workspace, tmp_path)
         concrete = command.format(
-            script=f"{root}/sample-skill/scripts/browser.py",
-            elsewhere=f"{tmp_path}/other/sample-skill/scripts/browser.py",
+            script=f"{root}/sample-skill/scripts/collect.py",
+            elsewhere=f"{tmp_path}/other/sample-skill/scripts/collect.py",
         )
 
         assert claude_approves(claude_rules(workspace, root), concrete) is approved
@@ -202,7 +202,7 @@ class TestSkillScriptPermissions:
         ("root", "error"),
         [
             ("relative/skills", "absolute path"),
-            ("{tmp}/elsewhere", "is not the canonical scripts/browser.py of skill"),
+            ("{tmp}/elsewhere", "is not the canonical scripts/collect.py of skill"),
         ],
         ids=["relative", "not-installed"],
     )
