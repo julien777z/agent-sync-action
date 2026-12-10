@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from agent_sync.models.output import Harness
+from agent_sync.models.output import Harness, PerHarness
 from agent_sync.utils import (
     SAFE_SLUG_PATTERN,
     AgentSyncError,
@@ -104,7 +104,11 @@ type CommandToken = Annotated[str, StringConstraints(pattern=COMMAND_TOKEN_PATTE
 type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
 type CommandDecision = Literal["allow", "ask", "deny"]
 
-COMMAND_DECISIONS: Final[tuple[CommandDecision, ...]] = ("allow", "ask", "deny")
+NATIVE_COMMAND_DECISIONS: Final[dict[CommandDecision, PerHarness[str | None]]] = {
+    "allow": PerHarness(claude="allow", cursor=None, codex="allow"),
+    "ask": PerHarness(claude="ask", cursor=None, codex="prompt"),
+    "deny": PerHarness(claude="deny", cursor=None, codex="forbidden"),
+}
 
 
 class SkillScriptCommand(BaseModel):

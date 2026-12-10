@@ -4,20 +4,25 @@ from agent_sync.document import render_front_matter
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.document import FrontMatterValues
 from agent_sync.models.generation import GenerationContext, RuleMirrorFormat
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import output_root
 
-RULE_MIRROR_FORMATS: Final[dict[Harness, RuleMirrorFormat]] = {
-    Harness.CLAUDE_CODE: RuleMirrorFormat(extension=".md", scope_key="paths"),
-    Harness.CURSOR: RuleMirrorFormat(extension=".mdc", scope_key="globs"),
-}
+RULE_MIRROR_FORMATS: Final[PerHarness[RuleMirrorFormat | None]] = PerHarness(
+    claude=RuleMirrorFormat(extension=".md", scope_key="paths"),
+    cursor=RuleMirrorFormat(extension=".mdc", scope_key="globs"),
+    codex=None,
+)
 
 
 def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Render each scoped canonical rule in one harness's native rule format."""
 
-    rule_format = RULE_MIRROR_FORMATS[harness]
+    rule_format = RULE_MIRROR_FORMATS.for_harness(harness)
+
+    if rule_format is None:
+        return []
+
     rules_dir = harness.root(output_root(context.workspace)) / "rules"
     outputs: list[GeneratedOutput] = []
 

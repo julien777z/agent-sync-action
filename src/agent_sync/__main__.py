@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources.sync import sync_external_resources
-from agent_sync.generation.settings import render_command_rules
+from agent_sync.generation.settings import COMMAND_RULE_FORMATS, render_command_rules
 from agent_sync.models.output import Harness
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
@@ -84,8 +84,10 @@ def create_parser() -> argparse.ArgumentParser:
     rules_parser.add_argument(
         "--harness",
         required=True,
-        choices=[Harness.CLAUDE_CODE.value, Harness.CODEX.value],
-        help="Harness whose native rules to print: Claude Code's settings.json or Codex's rules file.",
+        choices=[
+            harness.value for harness in Harness if COMMAND_RULE_FORMATS.for_harness(harness) is not None
+        ],
+        help="Harness whose generated file holding its command rules to print.",
     )
 
     rules_parser.add_argument(

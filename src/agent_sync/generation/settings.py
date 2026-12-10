@@ -6,13 +6,13 @@ from typing import Final
 from agent_sync.generation.hooks import render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.generation.sources import canonical_skill_script, load_generation_context
-from agent_sync.models.generation import GenerationContext
+from agent_sync.models.generation import CommandRuleFormat, GenerationContext
 from agent_sync.models.workspace import Workspace
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
 from agent_sync.models.settings import (
-    COMMAND_DECISIONS,
     COMMAND_PERMISSIONS_FILENAME,
     COMMAND_TOKEN_PATTERN,
+    NATIVE_COMMAND_DECISIONS,
     ClaudePermissions,
     ClaudeSettings,
     CodexSettings,
@@ -21,8 +21,6 @@ from agent_sync.models.settings import (
 )
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
-
-CODEX_DECISIONS: Final[dict[CommandDecision, str]] = {"allow": "allow", "ask": "prompt", "deny": "forbidden"}
 
 
 def installed_skill_script(context: GenerationContext, entry: SkillScriptCommand, skills_root: Path) -> str:
@@ -59,17 +57,30 @@ def command_prefixes(context: GenerationContext, decision: CommandDecision) -> l
     return prefixes
 
 
-def add_claude_command_rules(native: ClaudePermissions, context: GenerationContext) -> ClaudePermissions:
-    """Append each shared command prefix to Claude Code's native Bash rule of the same decision."""
+def native_command_rules(context: GenerationContext, harness: Harness) -> dict[str, list[str]]:
+    """Return one harness's command rules grouped by its native decision name."""
+
+    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
+
+    if rule_format is None:
+        return {}
+
+    return {
+        native: [rule_format.rule(prefix, native) for prefix in prefixes]
+        for decision, natives in NATIVE_COMMAND_DECISIONS.items()
+        if (native := natives.for_harness(harness)) is not None
+        and (prefixes := command_prefixes(context, decision))
+    }
+
+
+def add_claude_command_rules(
+    native: ClaudePermissions, context: GenerationContext, harness: Harness
+) -> ClaudePermissions:
+    """Append each shared command rule to Claude Code's native rule list of the same decision."""
 
     rules = {
-        decision: list(
-            dict.fromkeys(
-                [*getattr(native, decision), *(f"Bash({' '.join(prefix)}:*)" for prefix in prefixes)]
-            )
-        )
-        for decision in COMMAND_DECISIONS
-        if (prefixes := command_prefixes(context, decision))
+        decision: list(dict.fromkeys([*getattr(native, decision), *added]))
+        for decision, added in native_command_rules(context, harness).items()
     }
 
     return native.model_copy(update=rules)
@@ -106,7 +117,7 @@ def generate_claude_code_settings(context: GenerationContext, harness: Harness) 
 
     if permissions is not None:
         settings = settings.model_copy(
-            update={"permissions": add_claude_command_rules(settings.permissions, context)}
+            update={"permissions": add_claude_command_rules(settings.permissions, context, harness)}
         )
 
     values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
@@ -158,11 +169,7 @@ def generate_codex_config(context: GenerationContext, harness: Harness) -> list[
 def generate_codex_command_rules(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Render the shared command permissions as Codex prefix rules."""
 
-    rules = [
-        f'prefix_rule(pattern={json.dumps(prefix)}, decision="{CODEX_DECISIONS[decision]}")'
-        for decision in COMMAND_DECISIONS
-        for prefix in command_prefixes(context, decision)
-    ]
+    rules = [rule for rules in native_command_rules(context, harness).values() for rule in rules]
 
     if not rules:
         return []
@@ -184,17 +191,40 @@ def generate_codex_settings(context: GenerationContext, harness: Harness) -> lis
     return [*generate_codex_config(context, harness), *generate_codex_command_rules(context, harness)]
 
 
+def bash_permission_rule(prefix: list[str], decision: str) -> str:
+    """Write a prefix as a Bash permission rule, which the decision's rule list carries."""
+
+    return f"Bash({' '.join(prefix)}:*)"
+
+
+def exec_policy_prefix_rule(prefix: list[str], decision: str) -> str:
+    """Write a prefix as an exec-policy prefix rule carrying its decision."""
+
+    return f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
+
+
+COMMAND_RULE_FORMATS: Final[PerHarness[CommandRuleFormat | None]] = PerHarness(
+    claude=CommandRuleFormat(rule=bash_permission_rule, generate=generate_claude_code_settings),
+    cursor=None,
+    codex=CommandRuleFormat(rule=exec_policy_prefix_rule, generate=generate_codex_command_rules),
+)
+
+
 def render_command_rules(workspace: Workspace, harness: Harness, skills_root: Path) -> str:
     """Render the file holding one harness's shared command rules for one skills installation."""
 
     if not skills_root.is_absolute() or ".." in skills_root.parts:
         raise AgentSyncError(f"The skills root must be an absolute path without '..': {skills_root}")
 
+    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
+
+    if rule_format is None:
+        raise AgentSyncError(f"{harness.value} has no command rules")
+
     context = load_generation_context(workspace).model_copy(update={"installed_skills_root": skills_root})
-    generate = (
-        generate_claude_code_settings if harness is Harness.CLAUDE_CODE else generate_codex_command_rules
-    )
 
     return "".join(
-        output.content for output in generate(context, harness) if isinstance(output, GeneratedFile)
+        output.content
+        for output in rule_format.generate(context, harness)
+        if isinstance(output, GeneratedFile)
     )

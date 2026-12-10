@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.models.output import GeneratedOutput, Harness
+from agent_sync.models.output import GeneratedOutput, Harness, PerHarness
 from agent_sync.models.settings import SourceConfig
 from agent_sync.models.workspace import Workspace
 
@@ -83,11 +83,20 @@ class GenerationContext(BaseModel):
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
 
 
+class CommandRuleFormat(BaseModel):
+    """Describe how one harness writes the shared command rules and which output holds them."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rule: Callable[[list[str], str], str]
+    generate: GenerationHandler
+
+
 class ArtifactRegistration(BaseModel):
     """Describe generation and ownership for one artifact kind."""
 
     model_config = ConfigDict(frozen=True)
 
     owned_directory: str | None
-    owned_files: dict[Harness, tuple[str, ...]]
-    handlers: dict[Harness, GenerationHandler]
+    owned_files: PerHarness[tuple[str, ...]]
+    handlers: PerHarness[GenerationHandler | None]

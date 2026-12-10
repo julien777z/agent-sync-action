@@ -1,4 +1,5 @@
 import logging
+from typing import Final
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -8,7 +9,7 @@ from agent_sync.generation.hook_sources import load_hooks
 from agent_sync.generation.instructions import render_instructions
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.generation import AgentSource, GenerationContext, RuleSource, SkillSource
-from agent_sync.models.output import Harness
+from agent_sync.models.output import Harness, PerHarness
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
     AgentModelOverride,
@@ -25,6 +26,14 @@ from agent_sync.utils import AgentSyncError, load_json_model, validate_slug
 from agent_sync.workspace import agents_dir, models_dir, read_optional_text, settings_dir
 
 logger = logging.getLogger(__name__)
+
+HARNESS_SETTINGS_MODELS: Final[PerHarness[type[ClaudeSettings | CodexSettings | PlatformSettings]]] = (
+    PerHarness(
+        claude=ClaudeSettings,
+        cursor=PlatformSettings,
+        codex=CodexSettings,
+    )
+)
 
 
 def load_harness_settings(
@@ -43,15 +52,7 @@ def load_harness_settings(
         except ValueError as exc:
             raise AgentSyncError(f"Unsupported harness settings file: {path}") from exc
 
-        match harness:
-            case Harness.CLAUDE_CODE:
-                model = ClaudeSettings
-            case Harness.CODEX:
-                model = CodexSettings
-            case Harness.CURSOR:
-                model = PlatformSettings
-
-        loaded = load_json_model(path, model)
+        loaded = load_json_model(path, HARNESS_SETTINGS_MODELS.for_harness(harness))
 
         if loaded is not None:
             settings[harness] = loaded

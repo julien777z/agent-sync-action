@@ -3,14 +3,16 @@ from typing import Final
 
 from agent_sync.hook_approval.codex import approve_codex_hooks
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.models.output import Harness
+from agent_sync.models.output import Harness, PerHarness
 from agent_sync.models.workspace import Workspace
 
 type HookApprover = Callable[[Workspace, HooksConfig], None]
 
-HOOK_APPROVERS: Final[dict[Harness, HookApprover]] = {
-    Harness.CODEX: approve_codex_hooks,
-}
+HOOK_APPROVERS: Final[PerHarness[HookApprover | None]] = PerHarness(
+    claude=None,
+    cursor=None,
+    codex=approve_codex_hooks,
+)
 
 
 def approve_hooks(workspace: Workspace, config: HooksConfig | None) -> None:
@@ -19,5 +21,8 @@ def approve_hooks(workspace: Workspace, config: HooksConfig | None) -> None:
     if config is None or not config.approved:
         return
 
-    for approve in HOOK_APPROVERS.values():
-        approve(workspace, config)
+    for harness in Harness:
+        approve = HOOK_APPROVERS.for_harness(harness)
+
+        if approve is not None:
+            approve(workspace, config)
