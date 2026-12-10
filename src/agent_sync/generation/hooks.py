@@ -53,6 +53,17 @@ def render_hook_commands(config: HooksConfig, harness: Harness) -> HooksConfig:
     return generated
 
 
+def native_hook_events(config: HooksConfig, harness: Harness) -> dict[str, list[dict[str, object]]]:
+    """Dump each event's matcher groups under the harness's native event name."""
+
+    return {
+        NATIVE_HOOK_EVENTS[event].for_harness(harness): [
+            group.model_dump(by_alias=True, exclude_none=True) for group in groups
+        ]
+        for event, groups in config.hooks.items()
+    }
+
+
 def generate_hook_files(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Copy every canonical hook file into one harness's hooks directory."""
 
@@ -122,6 +133,7 @@ def generate_codex_hooks(context: GenerationContext, harness: Harness) -> list[G
 
     config = render_hook_commands(context.hook_config, harness)
     values = config.model_dump(by_alias=True, exclude_none=True, exclude={"approved"})
+    values["hooks"] = native_hook_events(config, harness)
     values["description"] = "\n\n".join(part for part in (GENERATED_FILE_NOTICE, config.description) if part)
 
     return [*outputs, hook_registration(context, harness, values)]
