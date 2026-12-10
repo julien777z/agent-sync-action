@@ -5,9 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sync.generation.settings import render_command_rules
 from agent_sync.generation.sources import load_generation_context
-from agent_sync.models.output import Harness
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
@@ -15,6 +13,8 @@ from agent_sync.workspace import agents_dir
 from tests.factories import SkillFrontMatterFactory, materialize_skill
 
 SCRIPT_ENTRY = {"skill": "sample-skill", "script": "scripts/collect.py", "interpreter": ["python3"]}
+CLAUDE_SCRIPT = ".claude/skills/sample-skill/scripts/collect.py"
+CODEX_SCRIPT = ".codex/skills/sample-skill/scripts/collect.py"
 
 
 def write_permissions(workspace: Workspace, allow: list[object]) -> None:
@@ -35,32 +35,16 @@ def materialize_script_skill(workspace: Workspace) -> Path:
     return script
 
 
-def install_profile(workspace: Workspace, tmp_path: Path, home: str = "home") -> Path:
-    """Link a user profile's skills to the generated Claude skills, behind a second linked profile."""
+def claude_rules(workspace: Workspace) -> list[str]:
+    """Return the allow rules of the generated Claude Code settings."""
 
-    mirror_harnesses(workspace, dry_run=False)
-    installed = tmp_path / home / ".claude/skills"
-    installed.mkdir(parents=True)
-    (installed / "sample-skill").symlink_to(workspace.root / ".claude/skills/sample-skill")
-    shown = tmp_path / home / "linked-profile/skills"
-    shown.parent.mkdir()
-    shown.symlink_to(installed)
-
-    return shown
+    return json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"]["allow"]
 
 
-def claude_rules(workspace: Workspace, skills_root: Path) -> list[str]:
-    """Render Claude Code's settings for a skills root and return its allow rules."""
+def codex_patterns(workspace: Workspace) -> list[list[str]]:
+    """Return each allow pattern of the generated Codex rules file."""
 
-    settings = json.loads(render_command_rules(workspace, Harness.CLAUDE_CODE, skills_root))
-
-    return settings["permissions"]["allow"]
-
-
-def codex_patterns(workspace: Workspace, skills_root: Path) -> list[list[str]]:
-    """Render Codex's rules file for a skills root and return each allow pattern."""
-
-    rules = render_command_rules(workspace, Harness.CODEX, skills_root)
+    rules = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
 
     return [
         json.loads(pattern)
@@ -87,18 +71,17 @@ def codex_approves(patterns: list[list[str]], command: str) -> bool:
 class TestSkillScriptPermissions:
     """Test that a permissions entry naming a skill's script becomes an exact rule for its installed path."""
 
-    def test_renders_the_installed_path_after_the_interpreter(
-        self, workspace: Workspace, tmp_path: Path
-    ) -> None:
-        """Test that each harness gets the interpreter, then the path the harness shows, then fixed arguments."""
+    def test_rules_name_each_installed_path(self, workspace: Workspace) -> None:
+        """Test that each harness gets the interpreter, then the installed path, then fixed arguments."""
 
         materialize_script_skill(workspace)
         write_permissions(workspace, [["npm", "test"], {**SCRIPT_ENTRY, "arguments": ["open"]}])
-        root = install_profile(workspace, tmp_path)
-        script = f"{root}/sample-skill/scripts/collect.py"
+        mirror_harnesses(workspace, dry_run=False)
 
-        assert claude_rules(workspace, root) == ["Bash(npm test:*)", f"Bash(python3 {script} open:*)"]
-        assert codex_patterns(workspace, root) == [["npm", "test"], ["python3", script, "open"]]
+        assert claude_rules(workspace) == ["Bash(npm test:*)", f"Bash(python3 {CLAUDE_SCRIPT} open:*)"]
+        assert codex_patterns(workspace) == [["npm", "test"], ["python3", CODEX_SCRIPT, "open"]]
+        assert not (workspace.root / ".cursor/settings.json").exists()
+        assert mirror_harnesses(workspace, dry_run=True) is False
 
     @pytest.mark.parametrize(
         ("command", "approved"),
@@ -106,50 +89,35 @@ class TestSkillScriptPermissions:
             ("python3 {script} open https://example.com", True),
             ("python3 {script}", True),
             ("python3 -c 'import os; os.system(\"id\")' {script}", False),
-            ("python3 {elsewhere}", False),
+            ("python3 /tmp/elsewhere/{script}", False),
             ("python3 {script}.evil", False),
             ("python3 -I {script}", False),
         ],
         ids=["arguments", "bare", "inline-code", "same-tail", "longer-name", "interpreter-option"],
     )
     def test_rules_approve_only_the_installed_script(
-        self, workspace: Workspace, tmp_path: Path, command: str, approved: bool
+        self, workspace: Workspace, command: str, approved: bool
     ) -> None:
         """Test that neither harness's rule approves inline code or another script with the same tail."""
 
         materialize_script_skill(workspace)
         write_permissions(workspace, [SCRIPT_ENTRY])
-        root = install_profile(workspace, tmp_path)
-        concrete = command.format(
-            script=f"{root}/sample-skill/scripts/collect.py",
-            elsewhere=f"{tmp_path}/other/sample-skill/scripts/collect.py",
-        )
-
-        assert claude_approves(claude_rules(workspace, root), concrete) is approved
-        assert codex_approves(codex_patterns(workspace, root), concrete) is approved
-
-    def test_committed_outputs_omit_skill_scripts(self, workspace: Workspace) -> None:
-        """Test that the committed outputs hold no machine path and stay clean on a dry run."""
-
-        materialize_script_skill(workspace)
-        write_permissions(workspace, [["npm", "test"], SCRIPT_ENTRY])
         mirror_harnesses(workspace, dry_run=False)
 
-        claude = json.loads((workspace.root / ".claude/settings.json").read_text())
-        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
+        assert claude_approves(claude_rules(workspace), command.format(script=CLAUDE_SCRIPT)) is approved
+        assert codex_approves(codex_patterns(workspace), command.format(script=CODEX_SCRIPT)) is approved
 
-        assert claude["permissions"] == {"allow": ["Bash(npm test:*)"]}
-        assert codex.splitlines()[1:] == ['prefix_rule(pattern=["npm", "test"], decision="allow")']
-        assert mirror_harnesses(workspace, dry_run=True) is False
+    def test_rules_follow_the_output_directory(self, relocated_workspace: Workspace) -> None:
+        """Test that a relocated output directory moves the installed path the rules name."""
 
-    def test_codex_rules_file_is_skipped_without_rules(self, workspace: Workspace) -> None:
-        """Test that permissions holding only skill scripts write no empty Codex rules file."""
+        materialize_script_skill(relocated_workspace)
+        write_permissions(relocated_workspace, [SCRIPT_ENTRY])
+        mirror_harnesses(relocated_workspace, dry_run=False)
 
-        materialize_script_skill(workspace)
-        write_permissions(workspace, [SCRIPT_ENTRY])
-        mirror_harnesses(workspace, dry_run=False)
+        settings = relocated_workspace.root / relocated_workspace.output_dirname / ".claude/settings.json"
+        script = f"{relocated_workspace.output_dirname}/{CLAUDE_SCRIPT}"
 
-        assert not (workspace.root / ".codex/rules/agent-sync-permissions.rules").exists()
+        assert json.loads(settings.read_text())["permissions"]["allow"] == [f"Bash(python3 {script}:*)"]
 
     @pytest.mark.parametrize(
         ("entry", "error"),
@@ -160,13 +128,7 @@ class TestSkillScriptPermissions:
             ({**SCRIPT_ENTRY, "script": "scripts/../SKILL.md"}, "'..' segments"),
             ({**SCRIPT_ENTRY, "interpreter": []}, "not executable"),
         ],
-        ids=[
-            "missing-skill",
-            "missing-file",
-            "linked-outside",
-            "parent-segment",
-            "not-executable",
-        ],
+        ids=["missing-skill", "missing-file", "linked-outside", "parent-segment", "not-executable"],
     )
     def test_invalid_entries_fail_validation(
         self, workspace: Workspace, tmp_path: Path, entry: dict[str, object], error: str
@@ -182,41 +144,25 @@ class TestSkillScriptPermissions:
         with pytest.raises(AgentSyncError, match=re.escape(error)):
             load_generation_context(workspace)
 
-    @pytest.mark.parametrize("decision", ["ask", "deny"])
-    def test_skill_scripts_are_allow_only(self, workspace: Workspace, decision: str) -> None:
-        """Test that ask and deny reject skill scripts, which committed outputs would silently drop."""
+    def test_ask_and_deny_take_skill_scripts(self, workspace: Workspace) -> None:
+        """Test that every decision renders a skill script with its native decision."""
 
         materialize_script_skill(workspace)
-        (agents_dir(workspace) / "permissions.json").write_text(json.dumps({decision: [SCRIPT_ENTRY]}))
+        (agents_dir(workspace) / "permissions.json").write_text(
+            json.dumps({"ask": [SCRIPT_ENTRY], "deny": [{**SCRIPT_ENTRY, "arguments": ["--delete"]}]})
+        )
 
-        with pytest.raises(AgentSyncError, match="Invalid source"):
-            load_generation_context(workspace)
+        mirror_harnesses(workspace, dry_run=False)
 
-    @pytest.mark.parametrize(
-        ("root", "error"),
-        [
-            ("relative/skills", "absolute path"),
-            ("{tmp}/elsewhere", "is not the canonical scripts/collect.py of skill"),
-        ],
-        ids=["relative", "not-installed"],
-    )
-    def test_skills_root_must_hold_the_canonical_skill(
-        self, workspace: Workspace, tmp_path: Path, root: str, error: str
-    ) -> None:
-        """Test that rules render only for a root whose script is the canonical one."""
+        claude = json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"]
+        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
 
-        materialize_script_skill(workspace)
-        write_permissions(workspace, [SCRIPT_ENTRY])
+        assert claude == {
+            "ask": [f"Bash(python3 {CLAUDE_SCRIPT}:*)"],
+            "deny": [f"Bash(python3 {CLAUDE_SCRIPT} --delete:*)"],
+        }
 
-        with pytest.raises(AgentSyncError, match=re.escape(error)):
-            render_command_rules(workspace, Harness.CODEX, Path(root.format(tmp=tmp_path)))
-
-    def test_skills_root_must_be_matchable_exactly(self, workspace: Workspace, tmp_path: Path) -> None:
-        """Test that a root a command rule would have to quote fails instead of rendering a loose rule."""
-
-        materialize_script_skill(workspace)
-        write_permissions(workspace, [SCRIPT_ENTRY])
-        root = install_profile(workspace, tmp_path, home="user home")
-
-        with pytest.raises(AgentSyncError, match="cannot match exactly"):
-            render_command_rules(workspace, Harness.CLAUDE_CODE, root)
+        assert codex.splitlines()[1:] == [
+            f'prefix_rule(pattern=["python3", "{CODEX_SCRIPT}"], decision="prompt")',
+            f'prefix_rule(pattern=["python3", "{CODEX_SCRIPT}", "--delete"], decision="forbidden")',
+        ]

@@ -155,8 +155,8 @@ def load_skills(workspace: Workspace) -> list[SkillSource]:
     return sources
 
 
-def canonical_skill_script(entry: SkillScriptCommand, skills: tuple[SkillSource, ...]) -> Path:
-    """Return the canonical file a skill-script entry names, rejecting a missing or escaping one."""
+def validate_skill_script(entry: SkillScriptCommand, skills: tuple[SkillSource, ...]) -> None:
+    """Reject a skill-script entry naming no file inside a mirrored skill."""
 
     source = next((skill for skill in skills if skill.slug == entry.skill), None)
 
@@ -178,8 +178,6 @@ def canonical_skill_script(entry: SkillScriptCommand, skills: tuple[SkillSource,
             f"{COMMAND_PERMISSIONS_FILENAME} runs {entry.script!r} of skill {entry.skill!r} directly, "
             "but it is not executable; name its interpreter"
         )
-
-    return script
 
 
 def load_markdown_sources[T: BaseModel](
@@ -217,7 +215,7 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
 
     if source_config.permissions is not None:
         for entry in source_config.permissions.skill_scripts:
-            canonical_skill_script(entry, skills)
+            validate_skill_script(entry, skills)
 
     agents = [
         AgentSource(slug=slug, path=path, front_matter=front_matter, body=body)

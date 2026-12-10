@@ -3,11 +3,10 @@ import re
 from pathlib import Path
 from typing import Final
 
-from agent_sync.generation.hooks import render_hook_commands
+from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.generation.sources import canonical_skill_script, load_generation_context
-from agent_sync.models.generation import CommandRuleFormat, GenerationContext
-from agent_sync.models.workspace import Workspace
+from agent_sync.generation.skills import installed_skill_directory
+from agent_sync.models.generation import CommandRule, GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
@@ -23,53 +22,51 @@ from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
 
-def installed_skill_script(context: GenerationContext, entry: SkillScriptCommand, skills_root: Path) -> str:
-    """Return the path a harness shows for a skill script, proven to be the canonical file."""
+def installed_skill_script(context: GenerationContext, entry: SkillScriptCommand, harness: Harness) -> str:
+    """Return a skill script's path from the repository root, where Agent Sync installs it for a harness."""
 
-    installed = skills_root / entry.skill / entry.script
+    directory = installed_skill_directory(context.workspace, harness, entry.skill)
+    script = f"{directory.relative_to(context.workspace.root).as_posix()}/{entry.script}"
 
-    if installed.resolve() != canonical_skill_script(entry, context.skills):
-        raise AgentSyncError(f"{installed} is not the canonical {entry.script} of skill {entry.skill!r}")
+    if not re.fullmatch(COMMAND_TOKEN_PATTERN, script):
+        raise AgentSyncError(f"{script} has characters a command rule cannot match exactly")
 
-    if not re.fullmatch(COMMAND_TOKEN_PATTERN, str(installed)):
-        raise AgentSyncError(f"{installed} has characters a command rule cannot match exactly")
-
-    return str(installed)
+    return script
 
 
-def command_prefixes(context: GenerationContext, decision: CommandDecision) -> list[list[str]]:
-    """Return one decision's argument prefixes, with skill scripts only for a known installation."""
+def command_prefixes(
+    context: GenerationContext, decision: CommandDecision, harness: Harness
+) -> list[list[str]]:
+    """Return one decision's argument prefixes, naming each skill script where the harness finds it."""
 
     permissions = context.source_config.permissions
-    root = context.installed_skills_root
 
     if permissions is None:
         return []
 
-    prefixes: list[list[str]] = []
-
-    for entry in permissions.entries(decision):
-        if not isinstance(entry, SkillScriptCommand):
-            prefixes.append(entry)
-        elif root is not None:
-            prefixes.append(entry.command(installed_skill_script(context, entry, root)))
-
-    return prefixes
+    return [
+        (
+            entry.command(installed_skill_script(context, entry, harness))
+            if isinstance(entry, SkillScriptCommand)
+            else entry
+        )
+        for entry in permissions.entries(decision)
+    ]
 
 
 def native_command_rules(context: GenerationContext, harness: Harness) -> dict[str, list[str]]:
     """Return one harness's command rules grouped by its native decision name."""
 
-    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
+    rule = COMMAND_RULES.for_harness(harness)
 
-    if rule_format is None:
+    if rule is None:
         return {}
 
     return {
-        native: [rule_format.rule(prefix, native) for prefix in prefixes]
+        native: [rule(prefix, native) for prefix in prefixes]
         for decision, natives in NATIVE_COMMAND_DECISIONS.items()
         if (native := natives.for_harness(harness)) is not None
-        and (prefixes := command_prefixes(context, decision))
+        and (prefixes := command_prefixes(context, decision, harness))
     }
 
 
@@ -123,8 +120,7 @@ def generate_claude_code_settings(context: GenerationContext, harness: Harness) 
     values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
 
     if context.hook_config is not None:
-        hooks = render_hook_commands(context.hook_config, harness)
-        values["hooks"] = hooks.model_dump(by_alias=True, exclude_none=True)["hooks"]
+        values["hooks"] = native_hook_events(render_hook_commands(context.hook_config, harness), harness)
 
     return [
         GeneratedFile(
@@ -169,10 +165,10 @@ def generate_codex_config(context: GenerationContext, harness: Harness) -> list[
 def generate_codex_command_rules(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Render the shared command permissions as Codex prefix rules."""
 
-    rules = [rule for rules in native_command_rules(context, harness).values() for rule in rules]
-
-    if not rules:
+    if context.source_config.permissions is None:
         return []
+
+    rules = [rule for rules in native_command_rules(context, harness).values() for rule in rules]
 
     return [
         GeneratedFile(
@@ -203,28 +199,8 @@ def exec_policy_prefix_rule(prefix: list[str], decision: str) -> str:
     return f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
 
 
-COMMAND_RULE_FORMATS: Final[PerHarness[CommandRuleFormat | None]] = PerHarness(
-    claude=CommandRuleFormat(rule=bash_permission_rule, generate=generate_claude_code_settings),
+COMMAND_RULES: Final[PerHarness[CommandRule | None]] = PerHarness(
+    claude=bash_permission_rule,
     cursor=None,
-    codex=CommandRuleFormat(rule=exec_policy_prefix_rule, generate=generate_codex_command_rules),
+    codex=exec_policy_prefix_rule,
 )
-
-
-def render_command_rules(workspace: Workspace, harness: Harness, skills_root: Path) -> str:
-    """Render the file holding one harness's shared command rules for one skills installation."""
-
-    if not skills_root.is_absolute() or ".." in skills_root.parts:
-        raise AgentSyncError(f"The skills root must be an absolute path without '..': {skills_root}")
-
-    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
-
-    if rule_format is None:
-        raise AgentSyncError(f"{harness.value} has no command rules")
-
-    context = load_generation_context(workspace).model_copy(update={"installed_skills_root": skills_root})
-
-    return "".join(
-        output.content
-        for output in rule_format.generate(context, harness)
-        if isinstance(output, GeneratedFile)
-    )

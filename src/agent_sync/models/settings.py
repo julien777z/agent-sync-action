@@ -102,7 +102,7 @@ NATIVE_COMMAND_DECISIONS: Final[dict[CommandDecision, PerHarness[str | None]]] =
 
 
 class SkillScriptCommand(BaseModel):
-    """Validate a command that runs one script from a mirrored skill, wherever the skill is installed."""
+    """Validate a command that runs one script from a mirrored skill, by its path inside the skill."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -127,23 +127,21 @@ class SkillScriptCommand(BaseModel):
         return [*self.interpreter, installed_script, *self.arguments]
 
 
+type CommandEntry = CommandPrefix | SkillScriptCommand
+
+
 class CommandPermissions(BaseModel):
     """Validate portable shell command rules."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    allow: list[CommandPrefix | SkillScriptCommand] = Field(
-        default_factory=list[CommandPrefix | SkillScriptCommand]
-    )
-
-    ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
-    deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    allow: list[CommandEntry] = Field(default_factory=list[CommandEntry])
+    ask: list[CommandEntry] = Field(default_factory=list[CommandEntry])
+    deny: list[CommandEntry] = Field(default_factory=list[CommandEntry])
 
     @field_validator("allow", "ask", "deny")
     @classmethod
-    def validate_unique_prefixes[T: list[CommandToken] | SkillScriptCommand](
-        cls, entries: list[T]
-    ) -> list[T]:
+    def validate_unique_prefixes(cls, entries: list[CommandEntry]) -> list[CommandEntry]:
         """Reject duplicate entries within one decision."""
 
         keys = {tuple(entry) if isinstance(entry, list) else entry.model_dump_json() for entry in entries}
@@ -153,22 +151,23 @@ class CommandPermissions(BaseModel):
 
         return entries
 
-    def entries(self, decision: CommandDecision) -> list[list[str] | SkillScriptCommand]:
+    def entries(self, decision: CommandDecision) -> list[CommandEntry]:
         """Return one decision's entries."""
 
-        match decision:
-            case "allow":
-                return list(self.allow)
-            case "ask":
-                return list(self.ask)
-            case "deny":
-                return list(self.deny)
+        entries: list[CommandEntry] = getattr(self, decision)
+
+        return entries
 
     @property
     def skill_scripts(self) -> list[SkillScriptCommand]:
         """Return every entry that names a skill's script."""
 
-        return [entry for entry in self.allow if isinstance(entry, SkillScriptCommand)]
+        return [
+            entry
+            for decision in NATIVE_COMMAND_DECISIONS
+            for entry in self.entries(decision)
+            if isinstance(entry, SkillScriptCommand)
+        ]
 
 
 class SourceConfig(BaseModel):

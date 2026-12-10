@@ -320,8 +320,8 @@ generated registration.
 
 ### Shared Command Permissions
 
-Define command permissions in `.agents/permissions.json`. Each `ask` or `deny` entry is a literal
-argument prefix; an `allow` entry is a literal argument prefix or a [skill script](#skill-scripts):
+Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
+a literal argument prefix or a [skill script](#skill-scripts):
 
 ```json
 {
@@ -338,8 +338,8 @@ matching commands outside its sandbox, so keep grants scoped to trusted commands
 
 #### Skill Scripts
 
-An `allow` entry can also name a script inside one of your skills, by its path relative to the
-skill directory:
+An entry can also name a script inside one of your skills, by its path relative to the skill
+directory:
 
 ```json
 {
@@ -360,28 +360,19 @@ skill directory:
   `["uv", "run"]`. Omit it to run the script directly, which requires the script to be executable.
 - `arguments`: optional leading arguments after the script. Any further arguments still match.
 
-Every run fails when the skill or the file is missing. Only `allow` accepts skill scripts.
+Every run fails when the skill or the file is missing.
 
-Each rule names the script's absolute installed path, such as
-`python3 /home/user/.claude/skills/release-notes/scripts/collect.py`. It puts no wildcard before the
-script path, so it does not match inline code like `python3 -c '…' …/collect.py` or another
-script with the same name. The absolute path differs for every checkout and profile, so the
-committed harness files leave skill scripts out. An installer that links the skills into a profile
-renders that profile's rules:
-
-```bash
-python -m agent_sync render-command-rules --root . --harness claude --skills-root "$HOME/.claude/skills"
-python -m agent_sync render-command-rules --root . --harness codex --skills-root "$HOME/.codex/skills"
-```
-
-For Claude Code the command prints the complete generated `settings.json`; for Codex it prints the
-complete `agent-sync-permissions.rules` file. Pass `--skills-root` as the harness shows it to the
-agent, without resolving links, because rules match the literal path. Each installed script must
-resolve to the canonical file, and its path may only contain letters, digits, `_`, `.`, `:`, `/` and
-`-`. Cursor has no command rules, so it gets none.
+Each harness's rule names the script where Agent Sync installs the skill for that harness, relative
+to the repository root, such as `python3 .claude/skills/release-notes/scripts/collect.py` for
+Claude Code and `python3 .codex/skills/release-notes/scripts/collect.py` for Codex. It puts no
+wildcard before the script path, so it does not match inline code like
+`python3 -c '…' …/collect.py` or another script with the same name. Both harnesses match the
+command as written, so the rule applies only when the agent runs the script by that path from the
+repository root, not by an absolute path. Cursor has no command rules, so it gets none.
 
 An allowed script runs without a prompt, so anyone who can change the script can run code through
-it. In Codex that code runs outside the sandbox.
+it; in Codex that code runs outside the sandbox. Because the path is relative, the rule also
+approves a file at the same path under any other directory the agent runs it from.
 
 ## External Skills
 

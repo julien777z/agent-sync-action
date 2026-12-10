@@ -76,20 +76,10 @@ class GenerationContext(BaseModel):
     hooks: tuple[HookSource, ...]
     hook_config: HooksConfig | None = None
     instructions: str
-    # Skill scripts render only for one installation whose absolute skills root is known.
-    installed_skills_root: Path | None = None
 
 
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
-
-
-class CommandRuleFormat(BaseModel):
-    """Describe how one harness writes the shared command rules and which output holds them."""
-
-    model_config = ConfigDict(frozen=True)
-
-    rule: Callable[[list[str], str], str]
-    generate: GenerationHandler
+type CommandRule = Callable[[list[str], str], str]
 
 
 class ArtifactRegistration(BaseModel):
