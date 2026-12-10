@@ -35,14 +35,14 @@ def materialize_script_skill(workspace: Workspace) -> Path:
     return script
 
 
-def install_profile(workspace: Workspace, tmp_path: Path) -> Path:
+def install_profile(workspace: Workspace, tmp_path: Path, home: str = "home") -> Path:
     """Link a user profile's skills to the generated Claude skills, behind a second linked profile."""
 
     mirror_harnesses(workspace, dry_run=False)
-    installed = tmp_path / "home/.claude/skills"
+    installed = tmp_path / home / ".claude/skills"
     installed.mkdir(parents=True)
     (installed / "sample-skill").symlink_to(workspace.root / ".claude/skills/sample-skill")
-    shown = tmp_path / "home/linked-profile/skills"
+    shown = tmp_path / home / "linked-profile/skills"
     shown.parent.mkdir()
     shown.symlink_to(installed)
 
@@ -87,9 +87,8 @@ def codex_approves(patterns: list[list[str]], command: str) -> bool:
 class TestSkillScriptPermissions:
     """Test that a permissions entry naming a skill's script becomes an exact rule for its installed path."""
 
-    @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX])
     def test_renders_the_installed_path_after_the_interpreter(
-        self, workspace: Workspace, tmp_path: Path, harness: Harness
+        self, workspace: Workspace, tmp_path: Path
     ) -> None:
         """Test that each harness gets the interpreter, then the path the harness shows, then fixed arguments."""
 
@@ -98,13 +97,8 @@ class TestSkillScriptPermissions:
         root = install_profile(workspace, tmp_path)
         script = f"{root}/sample-skill/scripts/collect.py"
 
-        match harness:
-            case Harness.CLAUDE_CODE:
-                assert claude_rules(workspace, root) == ["Bash(npm test:*)", f"Bash(python3 {script} open:*)"]
-            case Harness.CODEX:
-                assert codex_patterns(workspace, root) == [["npm", "test"], ["python3", script, "open"]]
-            case Harness.CURSOR:
-                pytest.fail("Cursor has no command rules")
+        assert claude_rules(workspace, root) == ["Bash(npm test:*)", f"Bash(python3 {script} open:*)"]
+        assert codex_patterns(workspace, root) == [["npm", "test"], ["python3", script, "open"]]
 
     @pytest.mark.parametrize(
         ("command", "approved"),
@@ -216,3 +210,13 @@ class TestSkillScriptPermissions:
 
         with pytest.raises(AgentSyncError, match=re.escape(error)):
             render_command_rules(workspace, Harness.CODEX, Path(root.format(tmp=tmp_path)))
+
+    def test_skills_root_must_be_matchable_exactly(self, workspace: Workspace, tmp_path: Path) -> None:
+        """Test that a root a command rule would have to quote fails instead of rendering a loose rule."""
+
+        materialize_script_skill(workspace)
+        write_permissions(workspace, [SCRIPT_ENTRY])
+        root = install_profile(workspace, tmp_path, home="user home")
+
+        with pytest.raises(AgentSyncError, match="cannot match exactly"):
+            render_command_rules(workspace, Harness.CLAUDE_CODE, root)

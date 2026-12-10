@@ -320,8 +320,8 @@ generated registration.
 
 ### Shared Command Permissions
 
-Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
-a literal argument prefix:
+Define command permissions in `.agents/permissions.json`. Each `ask` or `deny` entry is a literal
+argument prefix; an `allow` entry is a literal argument prefix or a [skill script](#skill-scripts):
 
 ```json
 {
