@@ -42,7 +42,7 @@ def install_profile(workspace: Workspace, tmp_path: Path) -> Path:
     installed = tmp_path / "home/.claude/skills"
     installed.mkdir(parents=True)
     (installed / "sample-skill").symlink_to(workspace.root / ".claude/skills/sample-skill")
-    shown = tmp_path / "home/.claude-hub/skills"
+    shown = tmp_path / "home/linked-profile/skills"
     shown.parent.mkdir()
     shown.symlink_to(installed)
 
@@ -163,8 +163,7 @@ class TestSkillScriptPermissions:
             ({**SCRIPT_ENTRY, "skill": "missing-skill"}, "which is not mirrored"),
             ({**SCRIPT_ENTRY, "script": "scripts/missing.py"}, "not a file in skill"),
             ({**SCRIPT_ENTRY, "script": "scripts/escape.py"}, "not a file in skill"),
-            ({**SCRIPT_ENTRY, "script": "scripts/../SKILL.md"}, "'.' or '..'"),
-            ({**SCRIPT_ENTRY, "script": "scripts/./browser.py"}, "'.' or '..'"),
+            ({**SCRIPT_ENTRY, "script": "scripts/../SKILL.md"}, "'..' segments"),
             ({**SCRIPT_ENTRY, "interpreter": []}, "not executable"),
         ],
         ids=[
@@ -172,7 +171,6 @@ class TestSkillScriptPermissions:
             "missing-file",
             "linked-outside",
             "parent-segment",
-            "current-segment",
             "not-executable",
         ],
     )

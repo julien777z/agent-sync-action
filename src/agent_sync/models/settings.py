@@ -1,11 +1,17 @@
 import json
 import tomllib
+from pathlib import Path
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from agent_sync.models.output import Harness
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline
+from agent_sync.utils import (
+    SAFE_SLUG_PATTERN,
+    AgentSyncError,
+    ensure_trailing_newline,
+    escapes_base_directory,
+)
 
 COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
@@ -106,7 +112,7 @@ class SkillScriptCommand(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    skill: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+    skill: Annotated[str, StringConstraints(pattern=SAFE_SLUG_PATTERN.pattern)]
     script: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$")]
     interpreter: list[CommandToken] = Field(default_factory=list[CommandToken])
     arguments: list[CommandToken] = Field(default_factory=list[CommandToken])
@@ -116,8 +122,8 @@ class SkillScriptCommand(BaseModel):
     def validate_script_inside_skill(cls, script: str) -> str:
         """Require a path that names a file below the skill directory."""
 
-        if {".", ".."} & set(script.split("/")):
-            raise ValueError("A skill script path cannot contain '.' or '..' segments")
+        if escapes_base_directory(Path(script)):
+            raise ValueError("A skill script path cannot contain '..' segments")
 
         return script
 
