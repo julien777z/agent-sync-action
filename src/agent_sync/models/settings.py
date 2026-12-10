@@ -78,24 +78,14 @@ class CodexSettings(BaseModel):
         return rendered
 
 
-class AgentModelOverride(BaseModel):
-    """Validate supported per-harness model overrides for one agent."""
+class AgentModelOverride(PerHarness[str | None]):
+    """Validate one agent's per-harness model overrides, each optional."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    claude_code: str | None = None
+    claude: str | None = None
     cursor: str | None = None
-
-    def for_harness(self, harness: Harness) -> str | None:
-        """Return the configured model override for a supported harness."""
-
-        match harness:
-            case Harness.CLAUDE_CODE:
-                return self.claude_code
-            case Harness.CURSOR:
-                return self.cursor
-            case Harness.CODEX:
-                return None
+    codex: str | None = None
 
 
 COMMAND_TOKEN_PATTERN: Final[str] = r"^[a-zA-Z0-9_.:/-]+$"

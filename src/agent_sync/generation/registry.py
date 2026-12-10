@@ -11,6 +11,7 @@ from agent_sync.generation.settings import (
 from agent_sync.generation.skills import generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
 from agent_sync.models.output import ArtifactKind, Harness, Manifest, PerHarness
+from agent_sync.utils import AgentSyncError
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
@@ -45,8 +46,23 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
 }
 
 
+def reject_unused_model_overrides(context: GenerationContext) -> None:
+    """Reject an agent model override for a harness that has no agents to apply it to."""
+
+    agents = ARTIFACT_REGISTRY[ArtifactKind.AGENT].handlers
+
+    for slug, override in context.source_config.model_overrides.items():
+        for harness in Harness:
+            if agents.for_harness(harness) is None and override.for_harness(harness) is not None:
+                raise AgentSyncError(
+                    f"Agent {slug!r} overrides the {harness.value} model, which has no agents"
+                )
+
+
 def generate_manifest(context: GenerationContext) -> Manifest:
     """Generate the complete desired harness-output manifest from one run's loaded sources."""
+
+    reject_unused_model_overrides(context)
 
     harness_outputs = [
         output
