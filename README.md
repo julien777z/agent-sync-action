@@ -364,9 +364,10 @@ Every run fails when the skill or the file is missing. Only `allow` accepts skil
 
 Each rule names the script's absolute installed path, such as
 `python3 /home/me/.claude/skills/use-browser/scripts/browser.py`. It puts no wildcard before the
-script path, so it does not match inline code like `python3 -c '…' …/browser.py` or another script with the same name.
-The absolute path differs for every checkout and profile, so the committed harness files leave
-skill scripts out. An installer that links the skills into a profile renders that profile's rules:
+script path, so it does not match inline code like `python3 -c '…' …/browser.py` or another
+script with the same name. The absolute path differs for every checkout and profile, so the
+committed harness files leave skill scripts out. An installer that links the skills into a profile
+renders that profile's rules:
 
 ```bash
 python -m agent_sync render-command-rules --root . --harness claude --skills-root "$HOME/.claude/skills"
