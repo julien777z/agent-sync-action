@@ -1,6 +1,5 @@
 import json
 import tomllib
-from pathlib import PurePosixPath
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -117,7 +116,7 @@ class SkillScriptCommand(BaseModel):
     def validate_script_inside_skill(cls, script: str) -> str:
         """Require a path that names a file below the skill directory."""
 
-        if {".", ".."} & set(PurePosixPath(script).parts):
+        if {".", ".."} & set(script.split("/")):
             raise ValueError("A skill script path cannot contain '.' or '..' segments")
 
         return script

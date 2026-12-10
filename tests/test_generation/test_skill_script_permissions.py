@@ -164,9 +164,17 @@ class TestSkillScriptPermissions:
             ({**SCRIPT_ENTRY, "script": "scripts/missing.py"}, "not a file in skill"),
             ({**SCRIPT_ENTRY, "script": "scripts/escape.py"}, "not a file in skill"),
             ({**SCRIPT_ENTRY, "script": "scripts/../SKILL.md"}, "'.' or '..'"),
+            ({**SCRIPT_ENTRY, "script": "scripts/./browser.py"}, "'.' or '..'"),
             ({**SCRIPT_ENTRY, "interpreter": []}, "not executable"),
         ],
-        ids=["missing-skill", "missing-file", "linked-outside", "parent-segment", "not-executable"],
+        ids=[
+            "missing-skill",
+            "missing-file",
+            "linked-outside",
+            "parent-segment",
+            "current-segment",
+            "not-executable",
+        ],
     )
     def test_invalid_entries_fail_validation(
         self, workspace: Workspace, tmp_path: Path, entry: dict[str, object], error: str
