@@ -1,4 +1,5 @@
 import argparse
+import json
 import logging
 import os
 from pathlib import Path
@@ -79,12 +80,18 @@ def configure_push_access() -> None:
 
 
 def open_sync_pull_request(ref: str) -> None:
-    """Push the sync commit to its own branch and open a pull request for it unless one exists."""
+    """Push the sync commit to its own branch and open a pull request for it unless one is open."""
 
     branch = f"agent-sync/{ref}"
     run_git("push", "--force", "origin", f"HEAD:{branch}")
 
-    if subprocess.run(["gh", "pr", "view", branch], capture_output=True, check=False).returncode == 0:
+    # Merged and closed pull requests on the branch do not carry the new push, so only an open one counts.
+    open_pull_requests = subprocess.check_output(
+        ["gh", "pr", "list", "--head", branch, "--base", ref, "--state", "open", "--json", "number"],
+        text=True,
+    )
+
+    if json.loads(open_pull_requests):
         return
 
     subprocess.run(
