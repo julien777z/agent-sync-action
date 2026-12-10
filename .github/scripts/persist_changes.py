@@ -85,13 +85,25 @@ def open_sync_pull_request(ref: str) -> None:
     branch = f"agent-sync/{ref}"
     run_git("push", "--force", "origin", f"HEAD:{branch}")
 
-    # Merged and closed pull requests on the branch do not carry the new push, so only an open one counts.
+    # Only an open pull request from this repository's own branch carries the push, never a fork's.
     open_pull_requests = subprocess.check_output(
-        ["gh", "pr", "list", "--head", branch, "--base", ref, "--state", "open", "--json", "number"],
+        [
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--base",
+            ref,
+            "--state",
+            "open",
+            "--json",
+            "isCrossRepository",
+        ],
         text=True,
     )
 
-    if json.loads(open_pull_requests):
+    if any(not pull_request["isCrossRepository"] for pull_request in json.loads(open_pull_requests)):
         return
 
     subprocess.run(

@@ -241,11 +241,12 @@ class TestAction:
         ]
 
     @pytest.mark.parametrize(
-        ("existing_state", "expected_states"),
+        ("existing_state", "from_fork", "expected_states"),
         [
-            ("open", ["open"]),
-            ("merged", ["merged", "open"]),
-            ("closed", ["closed", "open"]),
+            ("open", False, ["open"]),
+            ("open", True, ["open", "open"]),
+            ("merged", False, ["merged", "open"]),
+            ("closed", False, ["closed", "open"]),
         ],
     )
     def test_opens_pull_request_unless_one_is_open(
@@ -254,13 +255,20 @@ class TestAction:
         racing_sync_checkout: RacingSyncCheckout,
         fake_gh: Path,
         existing_state: str,
+        from_fork: bool,
         expected_states: list[str],
     ) -> None:
-        """Test that a sync opens a pull request unless one from its branch is already open."""
+        """Test that a sync opens a pull request unless one from its own branch is already open."""
 
-        fake_gh.write_text(
-            json.dumps([{"number": 1, "head": "agent-sync/main", "base": "main", "state": existing_state}])
-        )
+        existing = {
+            "number": 1,
+            "head": "agent-sync/main",
+            "base": "main",
+            "state": existing_state,
+            "isCrossRepository": from_fork,
+        }
+
+        fake_gh.write_text(json.dumps([existing]))
 
         persist_script.persist_changes(Path("."), ".agents", "generated", "pull-request", "main")
 

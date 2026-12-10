@@ -117,8 +117,9 @@ def option(name):
 
 
 if arguments[:2] == ["pr", "list"]:
+    fields = option("--json").split(",")
     matching = [
-        {{"number": pull_request["number"]}}
+        {{field: pull_request[field] for field in fields}}
         for pull_request in pull_requests
         if pull_request["head"] == option("--head")
         and pull_request["base"] == option("--base")
@@ -127,7 +128,13 @@ if arguments[:2] == ["pr", "list"]:
     print(json.dumps(matching))
 elif arguments[:2] == ["pr", "create"]:
     pull_requests.append(
-        {{"number": len(pull_requests) + 1, "head": option("--head"), "base": option("--base"), "state": "open"}}
+        {{
+            "number": len(pull_requests) + 1,
+            "head": option("--head"),
+            "base": option("--base"),
+            "state": "open",
+            "isCrossRepository": False,
+        }}
     )
     pull_requests_path.write_text(json.dumps(pull_requests))
 else:
