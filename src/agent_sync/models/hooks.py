@@ -53,10 +53,16 @@ class HooksConfig(BaseModel):
         """Keep SessionEnd handlers within the shortest timeout any harness supports."""
 
         limit = min(
-            limit
-            for harness in Harness
-            if (limit := SESSION_END_TIMEOUT_LIMITS.for_harness(harness)) is not None
+            (
+                limit
+                for harness in Harness
+                if (limit := SESSION_END_TIMEOUT_LIMITS.for_harness(harness)) is not None
+            ),
+            default=None,
         )
+
+        if limit is None:
+            return self
 
         for group in self.hooks.get("SessionEnd", []):
             for handler in group.hooks:

@@ -1,6 +1,5 @@
 import json
 import tomllib
-from pathlib import Path
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -10,7 +9,6 @@ from agent_sync.utils import (
     SAFE_SLUG_PATTERN,
     AgentSyncError,
     ensure_trailing_newline,
-    escapes_base_directory,
 )
 
 COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
@@ -116,8 +114,9 @@ class SkillScriptCommand(BaseModel):
     def validate_script_inside_skill(cls, script: str) -> str:
         """Require a path that names a file below the skill directory."""
 
-        if escapes_base_directory(Path(script)):
-            raise ValueError("A skill script path cannot contain '..' segments")
+        # Rules match the path as written, so a '.' segment would spell the script in a form no agent runs.
+        if {".", ".."} & set(script.split("/")):
+            raise ValueError("A skill script path cannot contain '.' or '..' segments")
 
         return script
 
@@ -147,7 +146,7 @@ class CommandPermissions(BaseModel):
         keys = {tuple(entry) if isinstance(entry, list) else entry.model_dump_json() for entry in entries}
 
         if len(keys) != len(entries):
-            raise ValueError("Command prefixes must be unique per decision")
+            raise ValueError("Command entries must be unique per decision")
 
         return entries
 
