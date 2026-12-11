@@ -26,7 +26,7 @@ class Harness(StrEnum):
         return output_root / self.directory
 
 
-class PerHarness[T](BaseModel):
+class HarnessAdapter[T](BaseModel):
     """Hold what one item does in each harness, None where the harness cannot express it."""
 
     model_config = ConfigDict(frozen=True)

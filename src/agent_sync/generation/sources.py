@@ -9,7 +9,7 @@ from agent_sync.generation.hook_sources import load_hooks
 from agent_sync.generation.instructions import render_instructions
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.generation import AgentSource, GenerationContext, RuleSource, SkillSource
-from agent_sync.models.output import Harness, PerHarness
+from agent_sync.models.output import Harness, HarnessAdapter
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
     AgentModelOverride,
@@ -27,8 +27,8 @@ from agent_sync.workspace import agents_dir, models_dir, read_optional_text, set
 
 logger = logging.getLogger(__name__)
 
-HARNESS_SETTINGS_MODELS: Final[PerHarness[type[ClaudeSettings | CodexSettings | PlatformSettings]]] = (
-    PerHarness(
+HARNESS_SETTINGS_MODELS: Final[HarnessAdapter[type[ClaudeSettings | CodexSettings | PlatformSettings]]] = (
+    HarnessAdapter(
         claude=ClaudeSettings,
         cursor=PlatformSettings,
         codex=CodexSettings,

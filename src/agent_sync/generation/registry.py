@@ -10,38 +10,40 @@ from agent_sync.generation.settings import (
 )
 from agent_sync.generation.skills import SKILLS_DIRNAME, generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
-from agent_sync.models.output import ArtifactKind, Harness, Manifest, PerHarness
+from agent_sync.models.output import ArtifactKind, Harness, Manifest, HarnessAdapter
 from agent_sync.utils import AgentSyncError
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
         owned_directory=SKILLS_DIRNAME,
-        owned_files=PerHarness(claude=(), cursor=(), codex=()),
-        handlers=PerHarness(claude=generate_skills, cursor=generate_skills, codex=generate_skills),
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(claude=generate_skills, cursor=generate_skills, codex=generate_skills),
     ),
     ArtifactKind.AGENT: ArtifactRegistration(
         owned_directory="agents",
-        owned_files=PerHarness(claude=(), cursor=(), codex=()),
-        handlers=PerHarness(claude=generate_agents, cursor=generate_agents, codex=None),
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(claude=generate_agents, cursor=generate_agents, codex=None),
     ),
     ArtifactKind.RULE: ArtifactRegistration(
         owned_directory="rules",
-        owned_files=PerHarness(claude=(), cursor=(), codex=()),
-        handlers=PerHarness(
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(
             claude=generate_rule_mirrors, cursor=generate_rule_mirrors, codex=generate_codex_rules
         ),
     ),
     ArtifactKind.HOOK: ArtifactRegistration(
         owned_directory="hooks",
-        owned_files=PerHarness(claude=(), cursor=("hooks.json",), codex=("hooks.json",)),
-        handlers=PerHarness(
+        owned_files=HarnessAdapter(claude=(), cursor=("hooks.json",), codex=("hooks.json",)),
+        handlers=HarnessAdapter(
             claude=generate_hook_files, cursor=generate_cursor_hooks, codex=generate_codex_hooks
         ),
     ),
     ArtifactKind.SETTING: ArtifactRegistration(
         owned_directory=None,
-        owned_files=PerHarness(claude=("settings.json",), cursor=(), codex=("config.toml",)),
-        handlers=PerHarness(claude=generate_claude_code_settings, cursor=None, codex=generate_codex_settings),
+        owned_files=HarnessAdapter(claude=("settings.json",), cursor=(), codex=("config.toml",)),
+        handlers=HarnessAdapter(
+            claude=generate_claude_code_settings, cursor=None, codex=generate_codex_settings
+        ),
     ),
 }
 

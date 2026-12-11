@@ -3,12 +3,12 @@ from typing import Final
 
 from agent_sync.hook_approval.codex import approve_codex_hooks
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.models.output import Harness, PerHarness
+from agent_sync.models.output import Harness, HarnessAdapter
 from agent_sync.models.workspace import Workspace
 
 type HookApprover = Callable[[Workspace, HooksConfig], None]
 
-HOOK_APPROVERS: Final[PerHarness[HookApprover | None]] = PerHarness(
+HOOK_APPROVERS: Final[HarnessAdapter[HookApprover | None]] = HarnessAdapter(
     claude=None,
     cursor=None,
     codex=approve_codex_hooks,

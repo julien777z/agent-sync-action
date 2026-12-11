@@ -6,21 +6,21 @@ from typing import Final
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.hooks import HookEvent, HooksConfig
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root
 
-NATIVE_HOOK_EVENTS: Final[dict[HookEvent, PerHarness[str]]] = {
-    "SessionStart": PerHarness(claude="SessionStart", cursor="sessionStart", codex="SessionStart"),
-    "SessionEnd": PerHarness(claude="SessionEnd", cursor="sessionEnd", codex="SessionEnd"),
-    "PreToolUse": PerHarness(claude="PreToolUse", cursor="preToolUse", codex="PreToolUse"),
-    "PostToolUse": PerHarness(claude="PostToolUse", cursor="postToolUse", codex="PostToolUse"),
-    "PreCompact": PerHarness(claude="PreCompact", cursor="preCompact", codex="PreCompact"),
-    "UserPromptSubmit": PerHarness(
+NATIVE_HOOK_EVENTS: Final[dict[HookEvent, HarnessAdapter[str]]] = {
+    "SessionStart": HarnessAdapter(claude="SessionStart", cursor="sessionStart", codex="SessionStart"),
+    "SessionEnd": HarnessAdapter(claude="SessionEnd", cursor="sessionEnd", codex="SessionEnd"),
+    "PreToolUse": HarnessAdapter(claude="PreToolUse", cursor="preToolUse", codex="PreToolUse"),
+    "PostToolUse": HarnessAdapter(claude="PostToolUse", cursor="postToolUse", codex="PostToolUse"),
+    "PreCompact": HarnessAdapter(claude="PreCompact", cursor="preCompact", codex="PreCompact"),
+    "UserPromptSubmit": HarnessAdapter(
         claude="UserPromptSubmit", cursor="beforeSubmitPrompt", codex="UserPromptSubmit"
     ),
-    "SubagentStop": PerHarness(claude="SubagentStop", cursor="subagentStop", codex="SubagentStop"),
-    "Stop": PerHarness(claude="Stop", cursor="stop", codex="Stop"),
+    "SubagentStop": HarnessAdapter(claude="SubagentStop", cursor="subagentStop", codex="SubagentStop"),
+    "Stop": HarnessAdapter(claude="Stop", cursor="stop", codex="Stop"),
 }
 
 HOOK_RUNTIME: Final[Path] = Path(__file__).with_name("hook_runtime.py")

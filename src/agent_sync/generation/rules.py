@@ -4,11 +4,11 @@ from agent_sync.document import render_front_matter
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.document import FrontMatterValues
 from agent_sync.models.generation import GenerationContext, RuleMirrorFormat
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import output_root
 
-RULE_MIRROR_FORMATS: Final[PerHarness[RuleMirrorFormat | None]] = PerHarness(
+RULE_MIRROR_FORMATS: Final[HarnessAdapter[RuleMirrorFormat | None]] = HarnessAdapter(
     claude=RuleMirrorFormat(extension=".md", scope_key="paths"),
     cursor=RuleMirrorFormat(extension=".mdc", scope_key="globs"),
     codex=None,
