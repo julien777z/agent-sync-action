@@ -6,19 +6,21 @@ from typing import Final
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.hooks import HookEvent, HooksConfig
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root
 
-CURSOR_HOOK_EVENTS: Final[dict[HookEvent, str]] = {
-    "SessionStart": "sessionStart",
-    "SessionEnd": "sessionEnd",
-    "PreToolUse": "preToolUse",
-    "PostToolUse": "postToolUse",
-    "PreCompact": "preCompact",
-    "UserPromptSubmit": "beforeSubmitPrompt",
-    "SubagentStop": "subagentStop",
-    "Stop": "stop",
+NATIVE_HOOK_EVENTS: Final[dict[HookEvent, HarnessAdapter[str]]] = {
+    "SessionStart": HarnessAdapter(claude="SessionStart", cursor="sessionStart", codex="SessionStart"),
+    "SessionEnd": HarnessAdapter(claude="SessionEnd", cursor="sessionEnd", codex="SessionEnd"),
+    "PreToolUse": HarnessAdapter(claude="PreToolUse", cursor="preToolUse", codex="PreToolUse"),
+    "PostToolUse": HarnessAdapter(claude="PostToolUse", cursor="postToolUse", codex="PostToolUse"),
+    "PreCompact": HarnessAdapter(claude="PreCompact", cursor="preCompact", codex="PreCompact"),
+    "UserPromptSubmit": HarnessAdapter(
+        claude="UserPromptSubmit", cursor="beforeSubmitPrompt", codex="UserPromptSubmit"
+    ),
+    "SubagentStop": HarnessAdapter(claude="SubagentStop", cursor="subagentStop", codex="SubagentStop"),
+    "Stop": HarnessAdapter(claude="Stop", cursor="stop", codex="Stop"),
 }
 
 HOOK_RUNTIME: Final[Path] = Path(__file__).with_name("hook_runtime.py")
@@ -49,6 +51,17 @@ def render_hook_commands(config: HooksConfig, harness: Harness) -> HooksConfig:
                 handler.protocol = None
 
     return generated
+
+
+def native_hook_events(config: HooksConfig, harness: Harness) -> dict[str, list[dict[str, object]]]:
+    """Dump each event's matcher groups under the harness's native event name."""
+
+    return {
+        NATIVE_HOOK_EVENTS[event].for_harness(harness): [
+            group.model_dump(by_alias=True, exclude_none=True) for group in groups
+        ]
+        for event, groups in config.hooks.items()
+    }
 
 
 def generate_hook_files(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
@@ -91,7 +104,7 @@ def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[
 
     config = render_hook_commands(context.hook_config, harness)
     handlers = {
-        CURSOR_HOOK_EVENTS[event]: [
+        NATIVE_HOOK_EVENTS[event].for_harness(harness): [
             {
                 key: value
                 for key, value in {
@@ -120,6 +133,7 @@ def generate_codex_hooks(context: GenerationContext, harness: Harness) -> list[G
 
     config = render_hook_commands(context.hook_config, harness)
     values = config.model_dump(by_alias=True, exclude_none=True, exclude={"approved"})
+    values["hooks"] = native_hook_events(config, harness)
     values["description"] = "\n\n".join(part for part in (GENERATED_FILE_NOTICE, config.description) if part)
 
     return [*outputs, hook_registration(context, harness, values)]

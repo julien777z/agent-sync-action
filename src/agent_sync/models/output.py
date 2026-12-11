@@ -26,6 +26,23 @@ class Harness(StrEnum):
         return output_root / self.directory
 
 
+class HarnessAdapter[T](BaseModel):
+    """Hold what one item does in each harness, None where the harness cannot express it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    claude: T
+    cursor: T
+    codex: T
+
+    def for_harness(self, harness: Harness) -> T:
+        """Return the value this item declares for one harness."""
+
+        value: T = getattr(self, harness.value)
+
+        return value
+
+
 class ArtifactKind(StrEnum):
     """Identify the canonical artifact represented by a generated output."""
 

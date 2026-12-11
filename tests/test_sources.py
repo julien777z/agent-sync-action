@@ -4,7 +4,8 @@ import pytest
 
 from agent_sync.models.output import Harness
 from agent_sync.models.workspace import Workspace
-from agent_sync.generation.sources import load_source_config
+from agent_sync.generation.registry import generate_manifest
+from agent_sync.generation.sources import load_generation_context, load_source_config
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import models_dir, settings_dir
 
@@ -42,13 +43,13 @@ class TestCanonicalSources:
             load_source_config(workspace)
 
     def test_unused_codex_agent_override_fails(self, workspace: Workspace) -> None:
-        """Test that the unsupported Codex agent-model key is rejected."""
+        """Test that a model override for a harness without agents fails the run."""
 
         models_dir(workspace).mkdir()
         (models_dir(workspace) / "review.json").write_text('{"codex":"unused"}')
 
-        with pytest.raises(AgentSyncError, match="codex"):
-            load_source_config(workspace)
+        with pytest.raises(AgentSyncError, match="codex model, which has no agents"):
+            generate_manifest(load_generation_context(workspace))
 
     def test_harness_settings_are_typed(self, workspace: Workspace) -> None:
         """Test that supported harness files are indexed by harness enum."""

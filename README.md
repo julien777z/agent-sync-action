@@ -76,7 +76,7 @@ jobs:
 | `project.md` | Optional project guidance placed after always-on rules in `AGENTS.md`. |
 | `rules/` | Rules placed in `AGENTS.md` when always-on, or mirrored to Claude Code and Cursor when scoped. |
 | `settings/` | Harness settings and default model configuration. |
-| `permissions.json` | Shared shell command prefixes for Claude Code and Codex. |
+| `permissions.json` | Shared shell command prefixes and skill scripts for Claude Code and Codex. |
 | `skills/` | Skill directories mirrored to each harness, grouped in folders when you want them sorted. |
 | `external_resources.json` | Registry of external skills and reference directories that Agent Sync can update. |
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
@@ -321,7 +321,7 @@ generated registration.
 ### Shared Command Permissions
 
 Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
-a literal argument prefix:
+a literal argument prefix or a [skill script](#skill-scripts):
 
 ```json
 {
@@ -335,6 +335,55 @@ Agent Sync writes supported rules to Claude Code settings and Codex exec policy.
 cannot express a rule omit it. The canonical file keeps the rule for any adapter that adds support.
 If rules overlap, deny takes precedence over ask, and ask over allow. Codex allow rules run
 matching commands outside its sandbox, so keep grants scoped to trusted commands and workspaces.
+
+#### Skill Scripts
+
+An entry can also name a script inside one of your skills, by its path relative to the skill
+directory:
+
+```json
+{
+  "allow": [
+    {
+      "skill": "release-notes",
+      "script": "scripts/collect.py",
+      "interpreter": ["python3"],
+      "arguments": []
+    }
+  ]
+}
+```
+
+- `skill`: a skill under `.agents/skills/`.
+- `script`: a file inside that skill. It must stay inside the skill directory after links resolve.
+- `interpreter`: optional arguments placed before the script, such as `["python3"]` or
+  `["uv", "run"]`. Omit it to run the script directly, which requires the script to be executable.
+- `arguments`: optional leading arguments after the script. Any further arguments still match.
+
+Every run fails when the skill or the file is missing.
+
+Claude Code gets two rules, for the script on its own and with further arguments:
+
+```text
+Bash(python3 */skills/release-notes/scripts/collect.py)
+Bash(python3 */skills/release-notes/scripts/collect.py *)
+```
+
+The `*` before the path lets the rule match the script wherever the skill is installed, in the
+repository or in a user's own skills directory. It also matches any other text in that position,
+so the rule approves any `python3` command in which `/skills/release-notes/scripts/collect.py` is
+followed by a space or the end of the command. That includes
+`python3 -c '…' x/skills/release-notes/scripts/collect.py`, which runs the inline code. Without an
+`interpreter`, the `*` also stands in for the program, so the rule approves any command at all in
+which that path is followed by a space or the end, such as `rm -rf build x/skills/…/collect.py`.
+Claude Code keeps such a rule and warns about it at startup. A different skill name, a different
+script and a longer file name such as `collect.py.evil` don't match.
+
+Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
+so neither gets a rule for a skill script.
+
+An allowed script runs without a prompt, so anyone who can change the script can run code through
+it.
 
 ## External Skills
 

@@ -1,11 +1,15 @@
 import json
 import tomllib
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from agent_sync.models.output import Harness
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline
+from agent_sync.models.output import Harness, HarnessAdapter
+from agent_sync.utils import (
+    SAFE_SLUG_PATTERN,
+    AgentSyncError,
+    ensure_trailing_newline,
+)
 
 COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
@@ -72,28 +76,56 @@ class CodexSettings(BaseModel):
         return rendered
 
 
-class AgentModelOverride(BaseModel):
-    """Validate supported per-harness model overrides for one agent."""
+class AgentModelOverride(HarnessAdapter[str | None]):
+    """Validate one agent's per-harness model overrides, each optional."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    claude_code: str | None = None
+    claude: str | None = None
     cursor: str | None = None
-
-    def for_harness(self, harness: Harness) -> str | None:
-        """Return the configured model override for a supported harness."""
-
-        match harness:
-            case Harness.CLAUDE_CODE:
-                return self.claude_code
-            case Harness.CURSOR:
-                return self.cursor
-            case Harness.CODEX:
-                return None
+    codex: str | None = None
 
 
-type CommandToken = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:/-]+$")]
+COMMAND_TOKEN_PATTERN: Final[str] = r"^[a-zA-Z0-9_.:/-]+$"
+
+type CommandToken = Annotated[str, StringConstraints(pattern=COMMAND_TOKEN_PATTERN)]
 type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
+type CommandDecision = Literal["allow", "ask", "deny"]
+
+NATIVE_COMMAND_DECISIONS: Final[dict[CommandDecision, HarnessAdapter[str | None]]] = {
+    "allow": HarnessAdapter(claude="allow", cursor=None, codex="allow"),
+    "ask": HarnessAdapter(claude="ask", cursor=None, codex="prompt"),
+    "deny": HarnessAdapter(claude="deny", cursor=None, codex="forbidden"),
+}
+
+
+class SkillScriptCommand(BaseModel):
+    """Validate a command that runs one script from a mirrored skill, by its path inside the skill."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    skill: Annotated[str, StringConstraints(pattern=SAFE_SLUG_PATTERN.pattern)]
+    script: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$")]
+    interpreter: list[CommandToken] = Field(default_factory=list[CommandToken])
+    arguments: list[CommandToken] = Field(default_factory=list[CommandToken])
+
+    @field_validator("script")
+    @classmethod
+    def reject_dot_segments(cls, script: str) -> str:
+        """Require the script path to be written without '.' or '..' segments."""
+
+        if {".", ".."} & set(script.split("/")):
+            raise ValueError("A skill script path cannot contain '.' or '..' segments")
+
+        return script
+
+    def command(self, installed_script: str) -> list[str]:
+        """Return the argument prefix that runs this script from its installed path."""
+
+        return [*self.interpreter, installed_script, *self.arguments]
+
+
+type CommandEntry = CommandPrefix | SkillScriptCommand
 
 
 class CommandPermissions(BaseModel):
@@ -101,19 +133,39 @@ class CommandPermissions(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    allow: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
-    ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
-    deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    allow: list[CommandEntry] = Field(default_factory=list[CommandEntry])
+    ask: list[CommandEntry] = Field(default_factory=list[CommandEntry])
+    deny: list[CommandEntry] = Field(default_factory=list[CommandEntry])
 
     @field_validator("allow", "ask", "deny")
     @classmethod
-    def validate_unique_prefixes(cls, prefixes: list[CommandPrefix]) -> list[CommandPrefix]:
-        """Reject duplicate prefixes within one decision."""
+    def validate_unique_prefixes(cls, entries: list[CommandEntry]) -> list[CommandEntry]:
+        """Reject duplicate entries within one decision."""
 
-        if len({tuple(prefix) for prefix in prefixes}) != len(prefixes):
-            raise ValueError("Command prefixes must be unique per decision")
+        keys = {tuple(entry) if isinstance(entry, list) else entry.model_dump_json() for entry in entries}
 
-        return prefixes
+        if len(keys) != len(entries):
+            raise ValueError("Command entries must be unique per decision")
+
+        return entries
+
+    def entries(self, decision: CommandDecision) -> list[CommandEntry]:
+        """Return one decision's entries."""
+
+        entries: list[CommandEntry] = getattr(self, decision)
+
+        return entries
+
+    @property
+    def skill_scripts(self) -> list[SkillScriptCommand]:
+        """Return every entry that names a skill's script."""
+
+        return [
+            entry
+            for decision in NATIVE_COMMAND_DECISIONS
+            for entry in self.entries(decision)
+            if isinstance(entry, SkillScriptCommand)
+        ]
 
 
 class SourceConfig(BaseModel):

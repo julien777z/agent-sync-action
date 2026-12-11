@@ -1,32 +1,59 @@
 import json
 from pathlib import Path
+from typing import Final
 
-from agent_sync.generation.hooks import render_hook_commands
+from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.models.generation import GenerationContext
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness
+from agent_sync.generation.skills import SKILLS_DIRNAME
+from agent_sync.models.generation import CommandRuleFormat, GenerationContext
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
+    NATIVE_COMMAND_DECISIONS,
     ClaudePermissions,
     ClaudeSettings,
     CodexSettings,
-    CommandPermissions,
+    SkillScriptCommand,
 )
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
 
-def add_claude_command_rules(native: ClaudePermissions, permissions: CommandPermissions) -> ClaudePermissions:
-    """Append each shared command prefix to Claude Code's native Bash rule of the same decision."""
+def native_command_rules(context: GenerationContext, harness: Harness) -> dict[str, list[str]]:
+    """Return one harness's command rules grouped by its native decision name."""
+
+    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
+    permissions = context.source_config.permissions
+
+    if rule_format is None or permissions is None:
+        return {}
+
+    rules: dict[str, list[str]] = {}
+
+    for decision, natives in NATIVE_COMMAND_DECISIONS.items():
+        native = natives.for_harness(harness)
+
+        if native is None:
+            continue
+
+        for entry in permissions.entries(decision):
+            if not isinstance(entry, SkillScriptCommand):
+                rules.setdefault(native, []).extend(rule_format.rules(entry, native))
+            elif rule_format.skill_script is not None:
+                prefix = entry.command(rule_format.skill_script(entry, harness))
+                rules.setdefault(native, []).extend(rule_format.rules(prefix, native))
+
+    return rules
+
+
+def add_claude_command_rules(
+    native: ClaudePermissions, context: GenerationContext, harness: Harness
+) -> ClaudePermissions:
+    """Append each shared command rule to Claude Code's native rule list of the same decision."""
 
     rules = {
-        decision: list(dict.fromkeys([*existing, *(f"Bash({' '.join(prefix)}:*)" for prefix in prefixes)]))
-        for decision, existing, prefixes in (
-            ("allow", native.allow, permissions.allow),
-            ("ask", native.ask, permissions.ask),
-            ("deny", native.deny, permissions.deny),
-        )
-        if prefixes
+        decision: list(dict.fromkeys([*getattr(native, decision), *added]))
+        for decision, added in native_command_rules(context, harness).items()
     }
 
     return native.model_copy(update=rules)
@@ -63,14 +90,13 @@ def generate_claude_code_settings(context: GenerationContext, harness: Harness) 
 
     if permissions is not None:
         settings = settings.model_copy(
-            update={"permissions": add_claude_command_rules(settings.permissions, permissions)}
+            update={"permissions": add_claude_command_rules(settings.permissions, context, harness)}
         )
 
     values = settings.model_dump(exclude_none=True, exclude_unset=True, exclude={"$comment"})
 
     if context.hook_config is not None:
-        hooks = render_hook_commands(context.hook_config, harness)
-        values["hooks"] = hooks.model_dump(by_alias=True, exclude_none=True)["hooks"]
+        values["hooks"] = native_hook_events(render_hook_commands(context.hook_config, harness), harness)
 
     return [
         GeneratedFile(
@@ -115,20 +141,10 @@ def generate_codex_config(context: GenerationContext, harness: Harness) -> list[
 def generate_codex_command_rules(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Render the shared command permissions as Codex prefix rules."""
 
-    permissions = context.source_config.permissions
-
-    if permissions is None:
+    if context.source_config.permissions is None:
         return []
 
-    rules = [
-        f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
-        for decision, prefixes in (
-            ("allow", permissions.allow),
-            ("prompt", permissions.ask),
-            ("forbidden", permissions.deny),
-        )
-        for prefix in prefixes
-    ]
+    rules = [rule for rules in native_command_rules(context, harness).values() for rule in rules]
 
     return [
         GeneratedFile(
@@ -145,3 +161,34 @@ def generate_codex_settings(context: GenerationContext, harness: Harness) -> lis
     """Generate Codex's configuration and its shared command rules."""
 
     return [*generate_codex_config(context, harness), *generate_codex_command_rules(context, harness)]
+
+
+def bash_permission_rules(prefix: list[str], decision: str) -> list[str]:
+    """Write a prefix as Bash permission rules, which the decision's rule list carries."""
+
+    command = " ".join(prefix)
+
+    # Claude Code matches a trailing wildcard against the bare command only when it is the sole wildcard.
+    if "*" not in command:
+        return [f"Bash({command}:*)"]
+
+    return [f"Bash({command})", f"Bash({command} *)"]
+
+
+def exec_policy_prefix_rules(prefix: list[str], decision: str) -> list[str]:
+    """Write a prefix as an exec-policy prefix rule carrying its decision."""
+
+    return [f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")']
+
+
+def wildcard_skill_script(entry: SkillScriptCommand, harness: Harness) -> str:
+    """Name a skill script by a wildcard and its path below a skills directory."""
+
+    return f"*/{SKILLS_DIRNAME}/{entry.skill}/{entry.script}"
+
+
+COMMAND_RULE_FORMATS: Final[HarnessAdapter[CommandRuleFormat | None]] = HarnessAdapter(
+    claude=CommandRuleFormat(rules=bash_permission_rules, skill_script=wildcard_skill_script),
+    cursor=None,
+    codex=CommandRuleFormat(rules=exec_policy_prefix_rules, skill_script=None),
+)

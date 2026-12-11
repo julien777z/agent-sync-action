@@ -9,7 +9,10 @@ class TestArtifactRegistry:
         """Test that the registry contains the stable harness support matrix."""
 
         assert {
-            artifact: set(registration.handlers) for artifact, registration in ARTIFACT_REGISTRY.items()
+            artifact: {
+                harness for harness in Harness if registration.handlers.for_harness(harness) is not None
+            }
+            for artifact, registration in ARTIFACT_REGISTRY.items()
         } == {
             ArtifactKind.SKILL: {Harness.CLAUDE_CODE, Harness.CURSOR, Harness.CODEX},
             ArtifactKind.AGENT: {Harness.CLAUDE_CODE, Harness.CURSOR},

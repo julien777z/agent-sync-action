@@ -38,9 +38,7 @@ class TestDocumentGeneration:
         settings_dir(workspace).mkdir()
         (settings_dir(workspace) / "claude.json").write_text('{"model":"default"}')
         models_dir(workspace).mkdir()
-        (models_dir(workspace) / "review.json").write_text(
-            '{"claude_code":"override","cursor":"cursor-model"}'
-        )
+        (models_dir(workspace) / "review.json").write_text('{"claude":"override","cursor":"cursor-model"}')
 
         context = load_generation_context(workspace)
         outputs = [
