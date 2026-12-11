@@ -6,7 +6,7 @@ from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.generation.skills import SKILLS_DIRNAME
 from agent_sync.models.generation import CommandRuleFormat, GenerationContext
-from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
+from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
     NATIVE_COMMAND_DECISIONS,
@@ -168,7 +168,7 @@ def bash_permission_rules(prefix: list[str], decision: str) -> list[str]:
 
     command = " ".join(prefix)
 
-    # A trailing wildcard also matches the bare command only when it is the rule's one wildcard.
+    # Claude Code matches a trailing wildcard against the bare command only when it is the sole wildcard.
     if "*" not in command:
         return [f"Bash({command}:*)"]
 
@@ -187,7 +187,7 @@ def wildcard_skill_script(entry: SkillScriptCommand, harness: Harness) -> str:
     return f"*/{SKILLS_DIRNAME}/{entry.skill}/{entry.script}"
 
 
-COMMAND_RULE_FORMATS: Final[PerHarness[CommandRuleFormat | None]] = PerHarness(
+COMMAND_RULE_FORMATS: Final[HarnessAdapter[CommandRuleFormat | None]] = HarnessAdapter(
     claude=CommandRuleFormat(rules=bash_permission_rules, skill_script=wildcard_skill_script),
     cursor=None,
     codex=CommandRuleFormat(rules=exec_policy_prefix_rules, skill_script=None),

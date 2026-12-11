@@ -4,7 +4,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from agent_sync.models.output import Harness, PerHarness
+from agent_sync.models.output import Harness, HarnessAdapter
 from agent_sync.utils import (
     SAFE_SLUG_PATTERN,
     AgentSyncError,
@@ -76,7 +76,7 @@ class CodexSettings(BaseModel):
         return rendered
 
 
-class AgentModelOverride(PerHarness[str | None]):
+class AgentModelOverride(HarnessAdapter[str | None]):
     """Validate one agent's per-harness model overrides, each optional."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
@@ -92,10 +92,10 @@ type CommandToken = Annotated[str, StringConstraints(pattern=COMMAND_TOKEN_PATTE
 type CommandPrefix = Annotated[list[CommandToken], Field(min_length=1)]
 type CommandDecision = Literal["allow", "ask", "deny"]
 
-NATIVE_COMMAND_DECISIONS: Final[dict[CommandDecision, PerHarness[str | None]]] = {
-    "allow": PerHarness(claude="allow", cursor=None, codex="allow"),
-    "ask": PerHarness(claude="ask", cursor=None, codex="prompt"),
-    "deny": PerHarness(claude="deny", cursor=None, codex="forbidden"),
+NATIVE_COMMAND_DECISIONS: Final[dict[CommandDecision, HarnessAdapter[str | None]]] = {
+    "allow": HarnessAdapter(claude="allow", cursor=None, codex="allow"),
+    "ask": HarnessAdapter(claude="ask", cursor=None, codex="prompt"),
+    "deny": HarnessAdapter(claude="deny", cursor=None, codex="forbidden"),
 }
 
 
@@ -111,10 +111,9 @@ class SkillScriptCommand(BaseModel):
 
     @field_validator("script")
     @classmethod
-    def validate_script_inside_skill(cls, script: str) -> str:
-        """Require a path that names a file below the skill directory."""
+    def reject_dot_segments(cls, script: str) -> str:
+        """Require the script path to be written without '.' or '..' segments."""
 
-        # Rules match the path as written, so a '.' segment would spell the script in a form no agent runs.
         if {".", ".."} & set(script.split("/")):
             raise ValueError("A skill script path cannot contain '.' or '..' segments")
 

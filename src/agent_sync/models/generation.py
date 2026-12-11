@@ -1,11 +1,11 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.models.output import GeneratedOutput, Harness, PerHarness
+from agent_sync.models.output import GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.models.settings import SkillScriptCommand, SourceConfig
 from agent_sync.models.workspace import Workspace
 
@@ -86,10 +86,13 @@ class CommandRuleFormat(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    # Each argument prefix and native decision become one or more native rules.
-    rules: Callable[[list[str], str], list[str]]
-    # How a rule names a skill script; None where no rule can match it wherever the skill is installed.
-    skill_script: Callable[[SkillScriptCommand, Harness], str] | None
+    rules: Callable[[list[str], str], list[str]] = Field(
+        description="Write an argument prefix and native decision as one or more native rules."
+    )
+
+    skill_script: Callable[[SkillScriptCommand, Harness], str] | None = Field(
+        description="Name a skill script in a rule; None where no rule can match it wherever it is installed."
+    )
 
 
 class ArtifactRegistration(BaseModel):
@@ -98,5 +101,5 @@ class ArtifactRegistration(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     owned_directory: str | None
-    owned_files: PerHarness[tuple[str, ...]]
-    handlers: PerHarness[GenerationHandler | None]
+    owned_files: HarnessAdapter[tuple[str, ...]]
+    handlers: HarnessAdapter[GenerationHandler | None]

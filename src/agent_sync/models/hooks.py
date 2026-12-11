@@ -1,8 +1,9 @@
+from datetime import timedelta
 from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from agent_sync.models.output import Harness, PerHarness
+from agent_sync.models.output import Harness, HarnessAdapter
 
 type HookEvent = Literal[
     "SessionStart",
@@ -15,8 +16,9 @@ type HookEvent = Literal[
     "Stop",
 ]
 
-# The longest SessionEnd handler timeout, in seconds, each harness allows.
-SESSION_END_TIMEOUT_LIMITS: Final[PerHarness[int | None]] = PerHarness(claude=None, cursor=None, codex=3)
+LONGEST_SESSION_END_TIMEOUTS: Final[HarnessAdapter[timedelta | None]] = HarnessAdapter(
+    claude=None, cursor=None, codex=timedelta(seconds=3)
+)
 
 
 class CommandHook(BaseModel):
@@ -52,21 +54,23 @@ class HooksConfig(BaseModel):
     def validate_session_end_timeout(self) -> Self:
         """Keep SessionEnd handlers within the shortest timeout any harness supports."""
 
-        limit = min(
+        longest = min(
             (
-                limit
+                longest
                 for harness in Harness
-                if (limit := SESSION_END_TIMEOUT_LIMITS.for_harness(harness)) is not None
+                if (longest := LONGEST_SESSION_END_TIMEOUTS.for_harness(harness)) is not None
             ),
             default=None,
         )
 
-        if limit is None:
+        if longest is None:
             return self
 
         for group in self.hooks.get("SessionEnd", []):
             for handler in group.hooks:
-                if handler.timeout is not None and handler.timeout > limit:
-                    raise ValueError(f"SessionEnd hook timeouts cannot exceed {limit} seconds")
+                if handler.timeout is not None and timedelta(seconds=handler.timeout) > longest:
+                    raise ValueError(
+                        f"SessionEnd hook timeouts cannot exceed {longest.total_seconds():g} seconds"
+                    )
 
         return self
