@@ -4,7 +4,7 @@ from typing import Final
 
 from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.generation.skills import SKILLS_DIRECTORIES
+from agent_sync.generation.skills import SKILLS_DIRNAME
 from agent_sync.models.generation import CommandRuleFormat, GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
 from agent_sync.models.settings import (
@@ -182,9 +182,9 @@ def exec_policy_prefix_rules(prefix: list[str], decision: str) -> list[str]:
 
 
 def wildcard_skill_script(entry: SkillScriptCommand, harness: Harness) -> str:
-    """Name a skill script by a wildcard and its path below the harness's skills directory."""
+    """Name a skill script by a wildcard and its path below a skills directory."""
 
-    return f"*/{SKILLS_DIRECTORIES.for_harness(harness)}/{entry.skill}/{entry.script}"
+    return f"*/{SKILLS_DIRNAME}/{entry.skill}/{entry.script}"
 
 
 COMMAND_RULE_FORMATS: Final[PerHarness[CommandRuleFormat | None]] = PerHarness(

@@ -373,9 +373,11 @@ The `*` before the path lets the rule match the script wherever the skill is ins
 repository or in a user's own skills directory. It also matches any other text in that position,
 so the rule approves any `python3` command in which `/skills/release-notes/scripts/collect.py` is
 followed by a space or the end of the command. That includes
-`python3 -c '…' x/skills/release-notes/scripts/collect.py`, which runs the inline code. Claude
-Code keeps such a rule and warns about it at startup. A different skill name, a different script
-and a longer file name such as `collect.py.evil` don't match.
+`python3 -c '…' x/skills/release-notes/scripts/collect.py`, which runs the inline code. Without an
+`interpreter`, the `*` also stands in for the program, so the rule approves any command at all in
+which that path is followed by a space or the end, such as `rm -rf build x/skills/…/collect.py`.
+Claude Code keeps such a rule and warns about it at startup. A different skill name, a different
+script and a longer file name such as `collect.py.evil` don't match.
 
 Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
 so neither gets a rule for a skill script.

@@ -8,14 +8,14 @@ from agent_sync.generation.settings import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
-from agent_sync.generation.skills import generate_skills
+from agent_sync.generation.skills import SKILLS_DIRNAME, generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
 from agent_sync.models.output import ArtifactKind, Harness, Manifest, PerHarness
 from agent_sync.utils import AgentSyncError
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
-        owned_directory="skills",
+        owned_directory=SKILLS_DIRNAME,
         owned_files=PerHarness(claude=(), cursor=(), codex=()),
         handlers=PerHarness(claude=generate_skills, cursor=generate_skills, codex=generate_skills),
     ),

@@ -105,6 +105,18 @@ class TestSkillScriptPermissions:
 
         assert claude_approves(claude_rules(workspace), command) is approved
 
+    def test_a_script_run_directly_puts_the_wildcard_first(self, workspace: Workspace) -> None:
+        """Test that without an interpreter the wildcard stands in for the program too."""
+
+        materialize_script_skill(workspace).chmod(0o755)
+        write_permissions(workspace, [{**SCRIPT_ENTRY, "interpreter": []}])
+        mirror_harnesses(workspace, dry_run=False)
+        rules = claude_rules(workspace)
+
+        assert rules == [f"Bash({CLAUDE_SCRIPT})", f"Bash({CLAUDE_SCRIPT} *)"]
+        assert claude_approves(rules, "/home/user/.claude/skills/sample-skill/scripts/collect.py --limit 5")
+        assert claude_approves(rules, "rm -rf build x/skills/sample-skill/scripts/collect.py")
+
     @pytest.mark.parametrize(
         ("entry", "error"),
         [
