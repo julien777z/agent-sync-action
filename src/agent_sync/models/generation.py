@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.output import GeneratedOutput, Harness, PerHarness
-from agent_sync.models.settings import SourceConfig
+from agent_sync.models.settings import SkillScriptCommand, SourceConfig
 from agent_sync.models.workspace import Workspace
 
 
@@ -79,7 +79,17 @@ class GenerationContext(BaseModel):
 
 
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
-type CommandRule = Callable[[list[str], str], str]
+
+
+class CommandRuleFormat(BaseModel):
+    """Describe how one harness writes the shared command rules."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # Each argument prefix and native decision become one or more native rules.
+    rules: Callable[[list[str], str], list[str]]
+    # How a rule names a skill script; None where no rule can match it wherever the skill is installed.
+    skill_script: Callable[[SkillScriptCommand, Harness], str] | None
 
 
 class ArtifactRegistration(BaseModel):

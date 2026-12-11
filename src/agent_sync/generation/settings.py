@@ -1,73 +1,49 @@
 import json
-import re
 from pathlib import Path
 from typing import Final
 
 from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.generation.skills import installed_skill_directory
-from agent_sync.models.generation import CommandRule, GenerationContext
+from agent_sync.generation.skills import SKILLS_DIRECTORIES
+from agent_sync.models.generation import CommandRuleFormat, GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, PerHarness
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
-    COMMAND_TOKEN_PATTERN,
     NATIVE_COMMAND_DECISIONS,
     ClaudePermissions,
     ClaudeSettings,
     CodexSettings,
-    CommandDecision,
     SkillScriptCommand,
 )
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 
 
-def installed_skill_script(context: GenerationContext, entry: SkillScriptCommand, harness: Harness) -> str:
-    """Return a skill script's path from the repository root, where Agent Sync installs it for a harness."""
-
-    directory = installed_skill_directory(context.workspace, harness, entry.skill)
-    script = f"{directory.relative_to(context.workspace.root).as_posix()}/{entry.script}"
-
-    if not re.fullmatch(COMMAND_TOKEN_PATTERN, script):
-        raise AgentSyncError(f"{script} has characters a command rule cannot match exactly")
-
-    return script
-
-
-def command_prefixes(
-    context: GenerationContext, decision: CommandDecision, harness: Harness
-) -> list[list[str]]:
-    """Return one decision's argument prefixes, naming each skill script where the harness finds it."""
-
-    permissions = context.source_config.permissions
-
-    if permissions is None:
-        return []
-
-    return [
-        (
-            entry.command(installed_skill_script(context, entry, harness))
-            if isinstance(entry, SkillScriptCommand)
-            else entry
-        )
-        for entry in permissions.entries(decision)
-    ]
-
-
 def native_command_rules(context: GenerationContext, harness: Harness) -> dict[str, list[str]]:
     """Return one harness's command rules grouped by its native decision name."""
 
-    rule = COMMAND_RULES.for_harness(harness)
+    rule_format = COMMAND_RULE_FORMATS.for_harness(harness)
+    permissions = context.source_config.permissions
 
-    if rule is None:
+    if rule_format is None or permissions is None:
         return {}
 
-    return {
-        native: [rule(prefix, native) for prefix in prefixes]
-        for decision, natives in NATIVE_COMMAND_DECISIONS.items()
-        if (native := natives.for_harness(harness)) is not None
-        and (prefixes := command_prefixes(context, decision, harness))
-    }
+    rules: dict[str, list[str]] = {}
+
+    for decision, natives in NATIVE_COMMAND_DECISIONS.items():
+        native = natives.for_harness(harness)
+
+        if native is None:
+            continue
+
+        for entry in permissions.entries(decision):
+            if not isinstance(entry, SkillScriptCommand):
+                rules.setdefault(native, []).extend(rule_format.rules(entry, native))
+            elif rule_format.skill_script is not None:
+                prefix = entry.command(rule_format.skill_script(entry, harness))
+                rules.setdefault(native, []).extend(rule_format.rules(prefix, native))
+
+    return rules
 
 
 def add_claude_command_rules(
@@ -187,20 +163,32 @@ def generate_codex_settings(context: GenerationContext, harness: Harness) -> lis
     return [*generate_codex_config(context, harness), *generate_codex_command_rules(context, harness)]
 
 
-def bash_permission_rule(prefix: list[str], decision: str) -> str:
-    """Write a prefix as a Bash permission rule, which the decision's rule list carries."""
+def bash_permission_rules(prefix: list[str], decision: str) -> list[str]:
+    """Write a prefix as Bash permission rules, which the decision's rule list carries."""
 
-    return f"Bash({' '.join(prefix)}:*)"
+    command = " ".join(prefix)
+
+    # A trailing wildcard also matches the bare command only when it is the rule's one wildcard.
+    if "*" not in command:
+        return [f"Bash({command}:*)"]
+
+    return [f"Bash({command})", f"Bash({command} *)"]
 
 
-def exec_policy_prefix_rule(prefix: list[str], decision: str) -> str:
+def exec_policy_prefix_rules(prefix: list[str], decision: str) -> list[str]:
     """Write a prefix as an exec-policy prefix rule carrying its decision."""
 
-    return f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")'
+    return [f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")']
 
 
-COMMAND_RULES: Final[PerHarness[CommandRule | None]] = PerHarness(
-    claude=bash_permission_rule,
+def wildcard_skill_script(entry: SkillScriptCommand, harness: Harness) -> str:
+    """Name a skill script by a wildcard and its path below the harness's skills directory."""
+
+    return f"*/{SKILLS_DIRECTORIES.for_harness(harness)}/{entry.skill}/{entry.script}"
+
+
+COMMAND_RULE_FORMATS: Final[PerHarness[CommandRuleFormat | None]] = PerHarness(
+    claude=CommandRuleFormat(rules=bash_permission_rules, skill_script=wildcard_skill_script),
     cursor=None,
-    codex=exec_policy_prefix_rule,
+    codex=CommandRuleFormat(rules=exec_policy_prefix_rules, skill_script=None),
 )

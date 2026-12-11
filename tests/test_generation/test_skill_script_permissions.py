@@ -1,6 +1,5 @@
 import json
 import re
-import shlex
 from pathlib import Path
 
 import pytest
@@ -13,8 +12,7 @@ from agent_sync.workspace import agents_dir
 from tests.factories import SkillFrontMatterFactory, materialize_skill
 
 SCRIPT_ENTRY = {"skill": "sample-skill", "script": "scripts/collect.py", "interpreter": ["python3"]}
-CLAUDE_SCRIPT = ".claude/skills/sample-skill/scripts/collect.py"
-CODEX_SCRIPT = ".codex/skills/sample-skill/scripts/collect.py"
+CLAUDE_SCRIPT = "*/skills/sample-skill/scripts/collect.py"
 
 
 def write_permissions(workspace: Workspace, allow: list[object]) -> None:
@@ -41,83 +39,71 @@ def claude_rules(workspace: Workspace) -> list[str]:
     return json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"]["allow"]
 
 
-def codex_patterns(workspace: Workspace) -> list[list[str]]:
-    """Return each allow pattern of the generated Codex rules file."""
-
-    rules = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
-
-    return [
-        json.loads(pattern)
-        for pattern in re.findall(r'prefix_rule\(pattern=(\[.*?\]), decision="allow"\)', rules)
-    ]
-
-
 def claude_approves(rules: list[str], command: str) -> bool:
-    """Match a command the way Claude Code matches a `Bash(prefix:*)` rule: the prefix, then a space or the end."""
+    """Match a command the way Claude Code matches a Bash rule: the whole text, each `*` standing for any text."""
 
-    prefixes = [rule.removeprefix("Bash(").removesuffix(":*)") for rule in rules]
+    patterns = [rule.removeprefix("Bash(").removesuffix(")") for rule in rules]
 
-    return any(command == prefix or command.startswith(f"{prefix} ") for prefix in prefixes)
-
-
-def codex_approves(patterns: list[list[str]], command: str) -> bool:
-    """Match a command the way Codex matches a prefix rule: its leading argv tokens."""
-
-    argv = shlex.split(command)
-
-    return any(argv[: len(pattern)] == pattern for pattern in patterns)
+    return any(
+        re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command)
+        for pattern in patterns
+    )
 
 
 class TestSkillScriptPermissions:
-    """Test that a permissions entry naming a skill's script becomes an exact rule for its installed path."""
+    """Test that a permissions entry naming a skill's script becomes a rule wherever the skill is installed."""
 
-    def test_rules_name_each_installed_path(self, workspace: Workspace) -> None:
-        """Test that each harness gets the interpreter, then the installed path, then fixed arguments."""
+    def test_claude_rules_name_the_script_after_a_wildcard(self, workspace: Workspace) -> None:
+        """Test that Claude Code gets the bare and argument forms, and Codex, which has no wildcards, gets none."""
 
         materialize_script_skill(workspace)
         write_permissions(workspace, [["npm", "test"], {**SCRIPT_ENTRY, "arguments": ["open"]}])
         mirror_harnesses(workspace, dry_run=False)
 
-        assert claude_rules(workspace) == ["Bash(npm test:*)", f"Bash(python3 {CLAUDE_SCRIPT} open:*)"]
-        assert codex_patterns(workspace) == [["npm", "test"], ["python3", CODEX_SCRIPT, "open"]]
-        assert not (workspace.root / ".cursor/settings.json").exists()
+        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
+
+        assert claude_rules(workspace) == [
+            "Bash(npm test:*)",
+            f"Bash(python3 {CLAUDE_SCRIPT} open)",
+            f"Bash(python3 {CLAUDE_SCRIPT} open *)",
+        ]
+
+        assert codex.splitlines()[1:] == ['prefix_rule(pattern=["npm", "test"], decision="allow")']
         assert mirror_harnesses(workspace, dry_run=True) is False
 
     @pytest.mark.parametrize(
         ("command", "approved"),
         [
-            ("python3 {script} open https://example.com", True),
-            ("python3 {script}", True),
-            ("python3 -c 'import os; os.system(\"id\")' {script}", False),
-            ("python3 /tmp/elsewhere/{script}", False),
-            ("python3 {script}.evil", False),
-            ("python3 -I {script}", False),
+            ("python3 /home/user/.claude/skills/sample-skill/scripts/collect.py", True),
+            ("python3 .claude/skills/sample-skill/scripts/collect.py --limit 5", True),
+            ("python3 -c 'print(1)' /tmp/x/skills/sample-skill/scripts/collect.py", True),
+            ("python3 /home/user/.claude/skills/other-sample-skill/scripts/collect.py", False),
+            ("python3 /home/user/.claude/skills/sample-skill/scripts/other.py", False),
+            ("python3 /home/user/.claude/skills/sample-skill/scripts/collect.py.evil", False),
+            ("python3 /home/user/.claude/myskills/sample-skill/scripts/collect.py", False),
+            ("node /home/user/.claude/skills/sample-skill/scripts/collect.py", False),
         ],
-        ids=["arguments", "bare", "inline-code", "same-tail", "longer-name", "interpreter-option"],
+        ids=[
+            "absolute",
+            "relative-with-arguments",
+            "inline-code-before-tail",
+            "other-skill",
+            "other-script",
+            "longer-name",
+            "other-directory-name",
+            "other-interpreter",
+        ],
     )
-    def test_rules_approve_only_the_installed_script(
+    def test_claude_rule_matches_the_tail_anywhere(
         self, workspace: Workspace, command: str, approved: bool
     ) -> None:
-        """Test that neither harness's rule approves inline code or another script with the same tail."""
+        """Test what the wildcard rule approves, inline code before the tail included."""
 
         materialize_script_skill(workspace)
         write_permissions(workspace, [SCRIPT_ENTRY])
         mirror_harnesses(workspace, dry_run=False)
 
-        assert claude_approves(claude_rules(workspace), command.format(script=CLAUDE_SCRIPT)) is approved
-        assert codex_approves(codex_patterns(workspace), command.format(script=CODEX_SCRIPT)) is approved
-
-    def test_rules_follow_the_output_directory(self, relocated_workspace: Workspace) -> None:
-        """Test that a relocated output directory moves the installed path the rules name."""
-
-        materialize_script_skill(relocated_workspace)
-        write_permissions(relocated_workspace, [SCRIPT_ENTRY])
-        mirror_harnesses(relocated_workspace, dry_run=False)
-
-        settings = relocated_workspace.root / relocated_workspace.output_dirname / ".claude/settings.json"
-        script = f"{relocated_workspace.output_dirname}/{CLAUDE_SCRIPT}"
-
-        assert json.loads(settings.read_text())["permissions"]["allow"] == [f"Bash(python3 {script}:*)"]
+        assert claude_approves(claude_rules(workspace), command) is approved
 
     @pytest.mark.parametrize(
         ("entry", "error"),
@@ -153,7 +139,7 @@ class TestSkillScriptPermissions:
             load_generation_context(workspace)
 
     def test_ask_and_deny_take_skill_scripts(self, workspace: Workspace) -> None:
-        """Test that every decision renders a skill script with its native decision."""
+        """Test that every decision renders a skill script for Claude Code with its native decision."""
 
         materialize_script_skill(workspace)
         (agents_dir(workspace) / "permissions.json").write_text(
@@ -162,15 +148,7 @@ class TestSkillScriptPermissions:
 
         mirror_harnesses(workspace, dry_run=False)
 
-        claude = json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"]
-        codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
-
-        assert claude == {
-            "ask": [f"Bash(python3 {CLAUDE_SCRIPT}:*)"],
-            "deny": [f"Bash(python3 {CLAUDE_SCRIPT} --delete:*)"],
+        assert json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"] == {
+            "ask": [f"Bash(python3 {CLAUDE_SCRIPT})", f"Bash(python3 {CLAUDE_SCRIPT} *)"],
+            "deny": [f"Bash(python3 {CLAUDE_SCRIPT} --delete)", f"Bash(python3 {CLAUDE_SCRIPT} --delete *)"],
         }
-
-        assert codex.splitlines()[1:] == [
-            f'prefix_rule(pattern=["python3", "{CODEX_SCRIPT}"], decision="prompt")',
-            f'prefix_rule(pattern=["python3", "{CODEX_SCRIPT}", "--delete"], decision="forbidden")',
-        ]

@@ -362,17 +362,26 @@ directory:
 
 Every run fails when the skill or the file is missing.
 
-Each harness's rule names the script where Agent Sync installs the skill for that harness, relative
-to the repository root, such as `python3 .claude/skills/release-notes/scripts/collect.py` for
-Claude Code and `python3 .codex/skills/release-notes/scripts/collect.py` for Codex. It puts no
-wildcard before the script path, so it does not match inline code like
-`python3 -c '…' …/collect.py` or another script with the same name. Both harnesses match the
-command as written, so the rule applies only when the agent runs the script by that path from the
-repository root, not by an absolute path. Cursor has no command rules, so it gets none.
+Claude Code gets two rules, for the script on its own and with further arguments:
+
+```text
+Bash(python3 */skills/release-notes/scripts/collect.py)
+Bash(python3 */skills/release-notes/scripts/collect.py *)
+```
+
+The `*` before the path lets the rule match the script wherever the skill is installed, in the
+repository or in a user's own skills directory. It also matches any other text in that position,
+so the rule approves any `python3` command in which `/skills/release-notes/scripts/collect.py` is
+followed by a space or the end of the command. That includes
+`python3 -c '…' x/skills/release-notes/scripts/collect.py`, which runs the inline code. Claude
+Code keeps such a rule and warns about it at startup. A different skill name, a different script
+and a longer file name such as `collect.py.evil` don't match.
+
+Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
+so neither gets a rule for a skill script.
 
 An allowed script runs without a prompt, so anyone who can change the script can run code through
-it; in Codex that code runs outside the sandbox. Because the path is relative, the rule also
-approves a file at the same path under any other directory the agent runs it from.
+it.
 
 ## External Skills
 
