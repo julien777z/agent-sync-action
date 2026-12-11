@@ -10,7 +10,7 @@ from agent_sync.generation.settings import (
 )
 from agent_sync.generation.skills import SKILLS_DIRNAME, generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
-from agent_sync.models.output import ArtifactKind, Harness, Manifest, HarnessAdapter
+from agent_sync.models.output import ArtifactKind, Harness, HarnessAdapter, Manifest
 from agent_sync.utils import AgentSyncError
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
