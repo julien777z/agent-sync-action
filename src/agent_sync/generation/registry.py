@@ -3,74 +3,74 @@ from typing import Final
 from agent_sync.generation.agents import generate_agents
 from agent_sync.generation.hooks import generate_codex_hooks, generate_cursor_hooks, generate_hook_files
 from agent_sync.generation.instructions import generate_instructions
-from agent_sync.generation.rules import RULE_MIRROR_FORMATS, generate_codex_rules, generate_rule_mirrors
+from agent_sync.generation.rules import generate_codex_rules, generate_rule_mirrors
 from agent_sync.generation.settings import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
-from agent_sync.generation.skills import generate_skills
+from agent_sync.generation.skills import SKILLS_DIRNAME, generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
-from agent_sync.models.output import ArtifactKind, Harness, Manifest
+from agent_sync.models.output import ArtifactKind, Harness, HarnessAdapter, Manifest
+from agent_sync.utils import AgentSyncError
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
-        owned_directory="skills",
-        owned_files={},
-        handlers={
-            Harness.CLAUDE_CODE: generate_skills,
-            Harness.CURSOR: generate_skills,
-            Harness.CODEX: generate_skills,
-        },
+        owned_directory=SKILLS_DIRNAME,
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(claude=generate_skills, cursor=generate_skills, codex=generate_skills),
     ),
     ArtifactKind.AGENT: ArtifactRegistration(
         owned_directory="agents",
-        owned_files={},
-        handlers={
-            Harness.CLAUDE_CODE: generate_agents,
-            Harness.CURSOR: generate_agents,
-        },
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(claude=generate_agents, cursor=generate_agents, codex=None),
     ),
     ArtifactKind.RULE: ArtifactRegistration(
         owned_directory="rules",
-        owned_files={},
-        handlers={
-            **{harness: generate_rule_mirrors for harness in RULE_MIRROR_FORMATS},
-            Harness.CODEX: generate_codex_rules,
-        },
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=()),
+        handlers=HarnessAdapter(
+            claude=generate_rule_mirrors, cursor=generate_rule_mirrors, codex=generate_codex_rules
+        ),
     ),
     ArtifactKind.HOOK: ArtifactRegistration(
         owned_directory="hooks",
-        owned_files={
-            Harness.CODEX: ("hooks.json",),
-            Harness.CURSOR: ("hooks.json",),
-        },
-        handlers={
-            Harness.CLAUDE_CODE: generate_hook_files,
-            Harness.CURSOR: generate_cursor_hooks,
-            Harness.CODEX: generate_codex_hooks,
-        },
+        owned_files=HarnessAdapter(claude=(), cursor=("hooks.json",), codex=("hooks.json",)),
+        handlers=HarnessAdapter(
+            claude=generate_hook_files, cursor=generate_cursor_hooks, codex=generate_codex_hooks
+        ),
     ),
     ArtifactKind.SETTING: ArtifactRegistration(
         owned_directory=None,
-        owned_files={
-            Harness.CLAUDE_CODE: ("settings.json",),
-            Harness.CODEX: ("config.toml",),
-        },
-        handlers={
-            Harness.CLAUDE_CODE: generate_claude_code_settings,
-            Harness.CODEX: generate_codex_settings,
-        },
+        owned_files=HarnessAdapter(claude=("settings.json",), cursor=(), codex=("config.toml",)),
+        handlers=HarnessAdapter(
+            claude=generate_claude_code_settings, cursor=None, codex=generate_codex_settings
+        ),
     ),
 }
+
+
+def reject_unused_model_overrides(context: GenerationContext) -> None:
+    """Reject an agent model override for a harness that has no agents to apply it to."""
+
+    agents = ARTIFACT_REGISTRY[ArtifactKind.AGENT].handlers
+
+    for slug, override in context.source_config.model_overrides.items():
+        for harness in Harness:
+            if agents.for_harness(harness) is None and override.for_harness(harness) is not None:
+                raise AgentSyncError(
+                    f"Agent {slug!r} overrides the {harness.value} model, which has no agents"
+                )
 
 
 def generate_manifest(context: GenerationContext) -> Manifest:
     """Generate the complete desired harness-output manifest from one run's loaded sources."""
 
+    reject_unused_model_overrides(context)
+
     harness_outputs = [
         output
         for registration in ARTIFACT_REGISTRY.values()
-        for harness, handler in registration.handlers.items()
+        for harness in Harness
+        if (handler := registration.handlers.for_harness(harness)) is not None
         for output in handler(context, harness)
     ]
 
@@ -85,5 +85,6 @@ def owned_harness_directories() -> tuple[tuple[Harness, str], ...]:
         for registration in ARTIFACT_REGISTRY.values()
         for directory in (registration.owned_directory,)
         if directory is not None
-        for harness in registration.handlers
+        for harness in Harness
+        if registration.handlers.for_harness(harness) is not None
     )

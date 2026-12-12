@@ -17,6 +17,7 @@ from agent_sync.models.output import (
     GeneratedFile,
     GeneratedLink,
     GeneratedOutput,
+    Harness,
     Manifest,
     ReconciliationPlan,
 )
@@ -208,8 +209,8 @@ def find_stale_owned_files(workspace: Workspace, expected: set[Path]) -> set[Pat
     return {
         path
         for registration in ARTIFACT_REGISTRY.values()
-        for harness, filenames in registration.owned_files.items()
-        for filename in filenames
+        for harness in Harness
+        for filename in registration.owned_files.for_harness(harness)
         if ((path := harness.root(output_root(workspace)) / filename).exists() or path.is_symlink())
         and path not in expected
     }

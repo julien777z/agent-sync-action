@@ -1,12 +1,12 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.hooks import HooksConfig
-from agent_sync.models.output import GeneratedOutput, Harness
-from agent_sync.models.settings import SourceConfig
+from agent_sync.models.output import GeneratedOutput, Harness, HarnessAdapter
+from agent_sync.models.settings import SkillScriptCommand, SourceConfig
 from agent_sync.models.workspace import Workspace
 
 
@@ -81,11 +81,25 @@ class GenerationContext(BaseModel):
 type GenerationHandler = Callable[[GenerationContext, Harness], list[GeneratedOutput]]
 
 
+class CommandRuleFormat(BaseModel):
+    """Describe how one harness writes the shared command rules."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rules: Callable[[list[str], str], list[str]] = Field(
+        description="Write an argument prefix and native decision as one or more native rules."
+    )
+
+    skill_script: Callable[[SkillScriptCommand, Harness], str] | None = Field(
+        description="Name a skill script in a rule; None where no rule can match it wherever it is installed."
+    )
+
+
 class ArtifactRegistration(BaseModel):
     """Describe generation and ownership for one artifact kind."""
 
     model_config = ConfigDict(frozen=True)
 
     owned_directory: str | None
-    owned_files: dict[Harness, tuple[str, ...]]
-    handlers: dict[Harness, GenerationHandler]
+    owned_files: HarnessAdapter[tuple[str, ...]]
+    handlers: HarnessAdapter[GenerationHandler | None]

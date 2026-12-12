@@ -1,4 +1,5 @@
 import logging
+from typing import Final
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -8,7 +9,7 @@ from agent_sync.generation.hook_sources import load_hooks
 from agent_sync.generation.instructions import render_instructions
 from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.generation import AgentSource, GenerationContext, RuleSource, SkillSource
-from agent_sync.models.output import Harness
+from agent_sync.models.output import Harness, HarnessAdapter
 from agent_sync.models.settings import (
     COMMAND_PERMISSIONS_FILENAME,
     AgentModelOverride,
@@ -16,6 +17,7 @@ from agent_sync.models.settings import (
     CodexSettings,
     CommandPermissions,
     PlatformSettings,
+    SkillScriptCommand,
     SourceConfig,
 )
 from agent_sync.models.workspace import Workspace
@@ -24,6 +26,14 @@ from agent_sync.utils import AgentSyncError, load_json_model, validate_slug
 from agent_sync.workspace import agents_dir, models_dir, read_optional_text, settings_dir
 
 logger = logging.getLogger(__name__)
+
+HARNESS_SETTINGS_MODELS: Final[HarnessAdapter[type[ClaudeSettings | CodexSettings | PlatformSettings]]] = (
+    HarnessAdapter(
+        claude=ClaudeSettings,
+        cursor=PlatformSettings,
+        codex=CodexSettings,
+    )
+)
 
 
 def load_harness_settings(
@@ -42,15 +52,7 @@ def load_harness_settings(
         except ValueError as exc:
             raise AgentSyncError(f"Unsupported harness settings file: {path}") from exc
 
-        match harness:
-            case Harness.CLAUDE_CODE:
-                model = ClaudeSettings
-            case Harness.CODEX:
-                model = CodexSettings
-            case Harness.CURSOR:
-                model = PlatformSettings
-
-        loaded = load_json_model(path, model)
+        loaded = load_json_model(path, HARNESS_SETTINGS_MODELS.for_harness(harness))
 
         if loaded is not None:
             settings[harness] = loaded
@@ -153,6 +155,31 @@ def load_skills(workspace: Workspace) -> list[SkillSource]:
     return sources
 
 
+def validate_skill_script(entry: SkillScriptCommand, skills: tuple[SkillSource, ...]) -> None:
+    """Reject a skill-script entry naming no file inside a mirrored skill."""
+
+    source = next((skill for skill in skills if skill.slug == entry.skill), None)
+
+    if source is None:
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} names skill {entry.skill!r}, which is not mirrored"
+        )
+
+    skill_directory = source.directory.resolve()
+    script = (source.directory / entry.script).resolve()
+
+    if skill_directory not in script.parents or not script.is_file():
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} names {entry.script!r}, which is not a file in skill {entry.skill!r}"
+        )
+
+    if not entry.interpreter and not script.stat().st_mode & 0o111:
+        raise AgentSyncError(
+            f"{COMMAND_PERMISSIONS_FILENAME} runs {entry.script!r} of skill {entry.skill!r} directly, "
+            "but it is not executable; name its interpreter"
+        )
+
+
 def load_markdown_sources[T: BaseModel](
     workspace: Workspace, directory_name: str, model: type[T]
 ) -> list[tuple[Path, str, T, str]]:
@@ -184,7 +211,12 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
 
     source_config = load_source_config(workspace)
     hooks, hook_config = load_hooks(workspace)
-    skills = load_skills(workspace)
+    skills = tuple(load_skills(workspace))
+
+    if source_config.permissions is not None:
+        for entry in source_config.permissions.skill_scripts:
+            validate_skill_script(entry, skills)
+
     agents = [
         AgentSource(slug=slug, path=path, front_matter=front_matter, body=body)
         for path, slug, front_matter, body in load_markdown_sources(workspace, "agents", AgentFrontMatter)
@@ -205,7 +237,7 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
     return GenerationContext(
         workspace=workspace,
         source_config=source_config,
-        skills=tuple(skills),
+        skills=skills,
         agents=tuple(agents),
         rules=tuple(rules),
         hooks=tuple(hooks),
