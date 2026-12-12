@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
-from tests.factories import FAKE_CODEX
+from tests.factories import FAKE_CODEX, FAKE_GH
 
 UPSTREAM_COMMIT: Final[list[str]] = [
     "git",
@@ -98,6 +98,24 @@ def fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
 
     return codex_home
+
+
+@pytest.fixture
+def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install a GitHub CLI double on PATH whose pull requests live in the returned JSON file."""
+
+    pull_requests = tmp_path / "pull-requests.json"
+    pull_requests.write_text("[]")
+
+    bin_dir = tmp_path / "gh-bin"
+    bin_dir.mkdir()
+    executable = bin_dir / "gh"
+    executable.write_text(FAKE_GH.format(interpreter=sys.executable, pull_requests=str(pull_requests)))
+    executable.chmod(0o755)
+
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    return pull_requests
 
 
 @pytest.fixture

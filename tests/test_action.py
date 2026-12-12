@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -238,6 +239,50 @@ class TestAction:
             f"{persist_script.SYNC_COMMIT_MESSAGE} by {ActionConfig.COMMIT_AUTHOR_NAME}",
             "source change by Racer",
         ]
+
+    @pytest.mark.parametrize(
+        ("existing_state", "from_fork", "expected_states"),
+        [
+            ("open", False, ["open"]),
+            ("open", True, ["open", "open"]),
+            ("merged", False, ["merged", "open"]),
+            ("closed", False, ["closed", "open"]),
+        ],
+    )
+    def test_opens_pull_request_unless_one_is_open(
+        self,
+        persist_script: ModuleType,
+        racing_sync_checkout: RacingSyncCheckout,
+        fake_gh: Path,
+        existing_state: str,
+        from_fork: bool,
+        expected_states: list[str],
+    ) -> None:
+        """Test that a sync opens a pull request unless one from its own branch is already open."""
+
+        existing = {
+            "number": 1,
+            "head": "agent-sync/main",
+            "base": "main",
+            "state": existing_state,
+            "isCrossRepository": from_fork,
+        }
+
+        fake_gh.write_text(json.dumps([existing]))
+
+        persist_script.persist_changes(Path("."), ".agents", "generated", "pull-request", "main")
+
+        assert [pull_request["state"] for pull_request in json.loads(fake_gh.read_text())] == expected_states
+        assert (
+            subprocess.run(
+                ["git", "log", "-1", "--format=%s", "agent-sync/main"],
+                cwd=racing_sync_checkout.remote,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            == persist_script.SYNC_COMMIT_MESSAGE
+        )
 
     def test_both_persist_modes_call_the_staging_script(self) -> None:
         """Test that both commit paths use the same staging script."""

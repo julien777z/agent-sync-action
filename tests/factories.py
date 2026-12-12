@@ -102,6 +102,45 @@ for line in sys.stdin:
     print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
 """
 
+FAKE_GH: Final[str] = """#!{interpreter}
+import json
+import sys
+from pathlib import Path
+
+pull_requests_path = Path({pull_requests!r})
+pull_requests = json.loads(pull_requests_path.read_text())
+arguments = sys.argv[1:]
+
+
+def option(name):
+    return arguments[arguments.index(name) + 1]
+
+
+if arguments[:2] == ["pr", "list"]:
+    fields = option("--json").split(",")
+    matching = [
+        {{field: pull_request[field] for field in fields}}
+        for pull_request in pull_requests
+        if pull_request["head"] == option("--head")
+        and pull_request["base"] == option("--base")
+        and pull_request["state"] == option("--state")
+    ]
+    print(json.dumps(matching))
+elif arguments[:2] == ["pr", "create"]:
+    pull_requests.append(
+        {{
+            "number": len(pull_requests) + 1,
+            "head": option("--head"),
+            "base": option("--base"),
+            "state": "open",
+            "isCrossRepository": False,
+        }}
+    )
+    pull_requests_path.write_text(json.dumps(pull_requests))
+else:
+    sys.exit(f"Unexpected gh call: {{arguments}}")
+"""
+
 
 def stub_skill_upstream(
     monkeypatch: pytest.MonkeyPatch,
