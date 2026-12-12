@@ -85,7 +85,7 @@ def open_sync_pull_request(ref: str) -> None:
     branch = f"agent-sync/{ref}"
     run_git("push", "--force", "origin", f"HEAD:{branch}")
 
-    # Only an open pull request from this repository's own branch carries the push, never a fork's.
+    # `gh pr list --head` also matches pull requests from forks' branches with the same name.
     open_pull_requests = subprocess.check_output(
         [
             "gh",
