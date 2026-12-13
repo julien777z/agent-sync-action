@@ -10,7 +10,7 @@ from agent_sync.models.output import ArtifactKind, GeneratedFile, Harness
 from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir, models_dir, settings_dir
 from agent_sync.generation.sources import load_generation_context
-from tests.factories import HooksConfigFactory, RuleFrontMatterFactory, materialize_rule
+from tests.factories import HooksConfigFactory, RuleFrontMatterFactory, materialize_rule, command_handler
 
 
 class TestDocumentGeneration:
@@ -215,7 +215,7 @@ class TestDocumentGeneration:
         source.write_text(content)
         source.chmod(mode)
         config = HooksConfigFactory.build()
-        config.hooks["SessionStart"][0].hooks[0].command = f'python3 ".agents/hooks/{filename}"'
+        command_handler(config, "SessionStart").command = f'python3 ".agents/hooks/{filename}"'
         (hooks_dir / "hooks.json").write_text(config.model_dump_json(exclude_none=True))
 
         context = load_generation_context(workspace)

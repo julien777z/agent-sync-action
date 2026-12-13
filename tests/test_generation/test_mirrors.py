@@ -8,10 +8,11 @@ import pytest
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.models.workspace import Workspace
 from agent_sync.models.output import Harness
-from agent_sync.models.hooks import HookEvent
+from agent_sync.models.hooks import HookEvent, HookMatcher, PromptHook
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 from tests.factories import (
+    command_handler,
     RuleFrontMatterFactory,
     SkillFrontMatterFactory,
     HooksConfigFactory,
@@ -51,7 +52,7 @@ class TestMirrorIntegration:
             workspace.root / ".claude/settings.json",
         ]
         original = {target: target.read_bytes() for target in targets}
-        handler = config.hooks["SessionStart"][0].hooks[0]
+        handler = command_handler(config, "SessionStart")
 
         if fault == "missing-file":
             canonical.unlink()
@@ -111,7 +112,7 @@ class TestMirrorIntegration:
         )
         config = HooksConfigFactory.build()
         command = f'python3 "{reference}"'
-        config.hooks["SessionStart"][0].hooks[0].command = command
+        command_handler(config, "SessionStart").command = command
         (agents_dir(workspace) / "hooks/hooks.json").write_text(config.model_dump_json(exclude_none=True))
 
         assert mirror_harnesses(workspace, dry_run=False) is False
@@ -167,8 +168,8 @@ class TestMirrorIntegration:
                     "Stop": "stop",
                 }[event]: [
                     {
-                        "command": config.hooks[event][0].hooks[0].command,
-                        "timeout": config.hooks[event][0].hooks[0].timeout,
+                        "command": command_handler(config, event).command,
+                        "timeout": command_handler(config, event).timeout,
                     }
                 ],
             },
@@ -231,12 +232,12 @@ class TestMirrorIntegration:
         handler = cursor["hooks"]["sessionStart"][0]
 
         assert handler == {
-            "command": config.hooks["SessionStart"][0].hooks[0].command,
+            "command": command_handler(config, "SessionStart").command,
             "matcher": "Read|Write",
             "timeout": 3,
         }
 
-        config.hooks["SessionStart"][0].hooks[0].timeout = None
+        command_handler(config, "SessionStart").timeout = None
         materialize_hooks(workspace, config)
 
         mirror_harnesses(workspace, dry_run=False)
@@ -251,7 +252,7 @@ class TestMirrorIntegration:
 
         config = HooksConfigFactory.build()
         config.hooks = {"SessionEnd": config.hooks["SessionStart"]}
-        handler = config.hooks["SessionEnd"][0].hooks[0]
+        handler = command_handler(config, "SessionEnd")
         materialize_hooks(workspace, config)
 
         mirror_harnesses(workspace, dry_run=False)
@@ -303,7 +304,7 @@ class TestMirrorIntegration:
             "permission-request",
             "post-compact",
             "subagent-start",
-            "unsupported-handler",
+            "prompt-with-command",
             "missing-command",
             "timeout",
             "fractional-timeout",
@@ -343,6 +344,80 @@ class TestMirrorIntegration:
         canonical.write_text("{invalid" if field == "malformed" else json.dumps(document))
 
         with pytest.raises(AgentSyncError, match="Invalid JSON|Invalid source"):
+            mirror_harnesses(workspace, dry_run=False)
+
+        assert target.read_bytes() == original
+
+    async def test_prompt_hooks_reach_only_harnesses_that_run_them(self, workspace: Workspace) -> None:
+        """Test that prompt handlers reach Claude Code settings only, beside commands every harness keeps."""
+
+        config = HooksConfigFactory.build()
+        command = command_handler(config, "SessionStart")
+        prompt = PromptHook(
+            type="prompt", prompt="Judge the reply: $ARGUMENTS", model="small-model", timeout=20
+        )
+        config.hooks["Stop"] = [
+            HookMatcher(hooks=[command.model_copy(), prompt]),
+            HookMatcher(hooks=[prompt]),
+        ]
+        materialize_hooks(workspace, config)
+
+        assert mirror_harnesses(workspace, dry_run=False) is False
+
+        claude_code = json.loads((workspace.root / ".claude/settings.json").read_text())
+        codex = json.loads((workspace.root / ".codex/hooks.json").read_text())
+        cursor = json.loads((workspace.root / ".cursor/hooks.json").read_text())
+        native_prompt = {"type": "prompt", "prompt": prompt.prompt, "model": "small-model", "timeout": 20}
+        native_command = command.model_dump(exclude_none=True)
+
+        assert claude_code["hooks"]["Stop"] == [
+            {"hooks": [native_command, native_prompt]},
+            {"hooks": [native_prompt]},
+        ]
+        assert codex["hooks"]["Stop"] == [{"hooks": [native_command]}]
+        assert cursor["hooks"]["stop"] == [{"command": command.command, "timeout": command.timeout}]
+        assert mirror_harnesses(workspace, dry_run=True) is False
+
+        config.hooks["Stop"] = [HookMatcher(hooks=[prompt])]
+        materialize_hooks(workspace, config)
+        mirror_harnesses(workspace, dry_run=False)
+
+        assert "Stop" not in json.loads((workspace.root / ".codex/hooks.json").read_text())["hooks"]
+        assert "stop" not in json.loads((workspace.root / ".cursor/hooks.json").read_text())["hooks"]
+
+    @pytest.mark.parametrize(
+        ("event", "field", "value"),
+        [
+            ("SessionStart", None, None),
+            ("PreCompact", None, None),
+            ("Stop", "prompt", ""),
+            ("Stop", "model", ""),
+            ("Stop", "timeout", 0),
+            ("Stop", "statusMessage", "Judging"),
+            ("Stop", "protocol", "shared"),
+        ],
+        ids=["session-start", "pre-compact", "empty-prompt", "empty-model", "timeout", "extra", "protocol"],
+    )
+    async def test_invalid_prompt_hooks_preserve_outputs(
+        self, workspace: Workspace, event: str, field: str | None, value: str | int | None
+    ) -> None:
+        """Test that a prompt handler on an event no harness evaluates, or with an invalid field, fails first."""
+
+        config = HooksConfigFactory.build()
+        materialize_hooks(workspace, config)
+        mirror_harnesses(workspace, dry_run=False)
+        target = workspace.root / ".claude/settings.json"
+        original = target.read_bytes()
+        document = config.model_dump(by_alias=True, exclude_none=True)
+        handler: dict[str, object] = {"type": "prompt", "prompt": "Judge the reply: $ARGUMENTS"}
+
+        if field is not None:
+            handler[field] = value
+
+        document["hooks"][event] = [{"hooks": [handler]}]
+        (agents_dir(workspace) / "hooks/hooks.json").write_text(json.dumps(document))
+
+        with pytest.raises(AgentSyncError, match="Invalid source"):
             mirror_harnesses(workspace, dry_run=False)
 
         assert target.read_bytes() == original

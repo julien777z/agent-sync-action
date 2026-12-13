@@ -10,7 +10,7 @@ from polyfactory.factories.pydantic_factory import ModelFactory
 from agent_sync.config import ActionConfig
 from agent_sync.document import render_front_matter
 from agent_sync.external_resources import directories, skills
-from agent_sync.models.hooks import CommandHook, HookMatcher, HooksConfig
+from agent_sync.models.hooks import CommandHook, HookEvent, HookMatcher, HooksConfig
 from agent_sync.models.document import RuleFrontMatter, SkillFrontMatter
 from agent_sync.models.registry import ExternalDirectory, ExternalSkill, ResourcesRegistry
 from agent_sync.models.workspace import Workspace
@@ -278,6 +278,16 @@ class HooksConfigFactory(ModelFactory[HooksConfig]):
                 )
             ]
         }
+
+
+def command_handler(config: HooksConfig, event: HookEvent = "SessionStart") -> CommandHook:
+    """Return an event's first handler, which these fixtures register as a command."""
+
+    handler = config.hooks[event][0].hooks[0]
+
+    assert isinstance(handler, CommandHook)
+
+    return handler
 
 
 def materialize_hooks(workspace: Workspace, config: HooksConfig) -> None:

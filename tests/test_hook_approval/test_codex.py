@@ -4,12 +4,12 @@ from pathlib import Path
 import pytest
 
 from agent_sync.hook_approval import codex
-from agent_sync.models.hooks import CommandHook
+from agent_sync.models.hooks import CommandHook, HookMatcher, PromptHook
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir
-from tests.factories import HooksConfigFactory, list_codex_hook_trust, materialize_hooks
+from tests.factories import HooksConfigFactory, list_codex_hook_trust, materialize_hooks, command_handler
 
 
 class TestCodexHookApproval:
@@ -21,7 +21,7 @@ class TestCodexHookApproval:
         """Test that approval follows the registration, writing to Codex only when something lacks approval."""
 
         config = HooksConfigFactory.build()
-        handler = config.hooks["SessionStart"][0].hooks[0]
+        handler = command_handler(config, "SessionStart")
         config.hooks["SessionStart"][0].hooks.append(
             CommandHook(type="command", command=f"{handler.command} --resume", timeout=handler.timeout)
         )
@@ -51,6 +51,17 @@ class TestCodexHookApproval:
         assert mirror_harnesses(workspace, dry_run=False) is False
         assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted", "trusted"]
         assert writes.read_text().splitlines() == ["projects", "hooks.state", "hooks.state"]
+
+    def test_approval_counts_only_the_hooks_codex_runs(self, workspace: Workspace, fake_codex: Path) -> None:
+        """Test that a prompt handler, which Codex never loads, leaves approval to the hooks Codex runs."""
+
+        config = HooksConfigFactory.build()
+        config.approved = True
+        config.hooks["Stop"] = [HookMatcher(hooks=[PromptHook(type="prompt", prompt="Judge: $ARGUMENTS")])]
+        materialize_hooks(workspace, config)
+
+        assert mirror_harnesses(workspace, dry_run=False) is False
+        assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted"]
 
     @pytest.mark.parametrize(
         ("approved", "dry_run"), [(False, False), (True, True)], ids=["unapproved", "dry-run"]

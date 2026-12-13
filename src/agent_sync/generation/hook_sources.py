@@ -2,7 +2,7 @@ from pathlib import Path
 from shlex import shlex
 
 from agent_sync.models.generation import HookSource
-from agent_sync.models.hooks import HooksConfig
+from agent_sync.models.hooks import CommandHook, HooksConfig
 from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError, load_json_model
 from agent_sync.workspace import agents_dir, read_optional_text
@@ -80,6 +80,9 @@ def validate_hook_registration(
     for groups in config.hooks.values():
         for group in groups:
             for handler in group.hooks:
+                if not isinstance(handler, CommandHook):
+                    continue
+
                 tokens = command_tokens(handler.command, registration)
                 matched = {hook for hook, references in references_by_hook.items() if tokens & references}
 

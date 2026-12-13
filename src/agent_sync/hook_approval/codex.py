@@ -166,7 +166,9 @@ def approve_codex_hooks(workspace: Workspace, config: HooksConfig) -> None:
 
     root = workspace.root.resolve()
     registration = (Harness.CODEX.root(output_root(workspace)) / "hooks.json").resolve()
-    expected = sum(len(group.hooks) for groups in config.hooks.values() for group in groups)
+    expected = sum(
+        len(group.hooks) for groups in config.for_harness(Harness.CODEX).hooks.values() for group in groups
+    )
 
     # Codex refuses to start when its home directory does not exist yet.
     codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")

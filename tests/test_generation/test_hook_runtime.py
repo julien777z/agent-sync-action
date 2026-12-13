@@ -12,7 +12,7 @@ from agent_sync.models.output import Harness
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.workspace import agents_dir
-from tests.factories import HooksConfigFactory, materialize_hooks
+from tests.factories import HooksConfigFactory, materialize_hooks, command_handler
 
 
 @pytest.mark.parametrize(
@@ -109,8 +109,8 @@ def test_generated_commands_run_the_shared_hook_contract(
     subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
     config = HooksConfigFactory.build()
     config.hooks = {event: config.hooks["SessionStart"]}
-    config.hooks[event][0].hooks[0].protocol = "shared"
-    config.hooks[event][0].hooks[0].command += " {{harness}}"
+    command_handler(config, event).protocol = "shared"
+    command_handler(config, event).command += " {{harness}}"
     materialize_hooks(workspace, config)
     (agents_dir(workspace) / "hooks/session/start.py").write_text(
         "import json, sys\n"

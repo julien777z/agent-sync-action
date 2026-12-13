@@ -5,7 +5,7 @@ from typing import Final
 
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
-from agent_sync.models.hooks import HookEvent, HooksConfig
+from agent_sync.models.hooks import CommandHook, HookEvent, HooksConfig
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root
@@ -35,13 +35,16 @@ def shared_hook_command(harness: Harness, event: str, command: str) -> str:
 
 
 def render_hook_commands(config: HooksConfig, harness: Harness) -> HooksConfig:
-    """Render commands while keeping native hook registration fields intact."""
+    """Keep the handlers the harness runs and render their commands, keeping native registration fields intact."""
 
-    generated = config.model_copy(deep=True)
+    generated = config.for_harness(harness)
 
     for event, groups in generated.hooks.items():
         for group in groups:
             for handler in group.hooks:
+                if not isinstance(handler, CommandHook):
+                    continue
+
                 command = handler.command.replace("{{harness}}", harness.value)
 
                 if handler.protocol == "shared":
@@ -116,6 +119,7 @@ def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[
             }
             for group in groups
             for handler in group.hooks
+            if isinstance(handler, CommandHook)
         ]
         for event, groups in config.hooks.items()
     }
