@@ -2,13 +2,15 @@ import os
 import json
 import subprocess
 from typing import get_args
+from unittest import mock
 
 import pytest
 
+from agent_sync.generation.hooks import cursor_handler
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.models.workspace import Workspace
-from agent_sync.models.output import Harness
-from agent_sync.models.hooks import HookEvent, HookMatcher, PromptHook
+from agent_sync.models.output import Harness, HarnessAdapter
+from agent_sync.models.hooks import HookEvent, HookMatcher, HooksConfig, PromptHook
 from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, output_root, settings_dir
 from tests.factories import (
@@ -387,6 +389,31 @@ class TestMirrorIntegration:
 
         assert "Stop" not in json.loads((workspace.root / ".codex/hooks.json").read_text())["hooks"]
         assert "stop" not in json.loads((workspace.root / ".cursor/hooks.json").read_text())["hooks"]
+
+    def test_each_harness_keeps_the_events_it_runs_a_handler_on(self) -> None:
+        """Test that a registration keeps a handler only on the events each harness declares for it."""
+
+        prompt = PromptHook(type="prompt", prompt="Judge the reply: $ARGUMENTS")
+        runs_on = HarnessAdapter[frozenset[HookEvent]](
+            claude=frozenset({"Stop"}), cursor=frozenset({"SubagentStop"}), codex=frozenset()
+        )
+
+        with mock.patch.object(PromptHook, "runs_on", runs_on):
+            config = HooksConfig(
+                hooks={"Stop": [HookMatcher(hooks=[prompt])], "SubagentStop": [HookMatcher(hooks=[prompt])]}
+            )
+
+            assert list(config.for_harness(Harness.CLAUDE_CODE).hooks) == ["Stop"]
+            assert list(config.for_harness(Harness.CURSOR).hooks) == ["SubagentStop"]
+            assert config.for_harness(Harness.CODEX).hooks == {}
+
+    def test_cursor_registration_refuses_handlers_it_cannot_carry(self) -> None:
+        """Test that a handler reaching Cursor's flat registration without a command fails loudly."""
+
+        prompt = PromptHook(type="prompt", prompt="Judge the reply: $ARGUMENTS")
+
+        with pytest.raises(AgentSyncError, match="cannot carry a prompt handler"):
+            cursor_handler(HookMatcher(hooks=[prompt]), prompt)
 
     @pytest.mark.parametrize(
         ("event", "field", "value"),

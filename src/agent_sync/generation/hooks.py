@@ -5,9 +5,9 @@ from typing import Final
 
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
-from agent_sync.models.hooks import CommandHook, HookEvent, HooksConfig
+from agent_sync.models.hooks import CommandHook, HookEvent, HookHandler, HookMatcher, HooksConfig
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
-from agent_sync.utils import ensure_trailing_newline
+from agent_sync.utils import AgentSyncError, ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root
 
 NATIVE_HOOK_EVENTS: Final[dict[HookEvent, HarnessAdapter[str]]] = {
@@ -97,6 +97,18 @@ def hook_registration(context: GenerationContext, harness: Harness, values: obje
     )
 
 
+def cursor_handler(group: HookMatcher, handler: HookHandler) -> dict[str, object]:
+    """Write one handler as a flat Cursor entry, which carries only commands."""
+
+    match handler:
+        case CommandHook():
+            entry = {"command": handler.command, "matcher": group.matcher, "timeout": handler.timeout}
+
+            return {key: value for key, value in entry.items() if value is not None}
+        case _:
+            raise AgentSyncError(f"Cursor's hook registration cannot carry a {handler.type} handler")
+
+
 def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
     """Generate Cursor's hook files and its flat, camel-cased hook registration."""
 
@@ -108,18 +120,7 @@ def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[
     config = render_hook_commands(context.hook_config, harness)
     handlers = {
         NATIVE_HOOK_EVENTS[event].for_harness(harness): [
-            {
-                key: value
-                for key, value in {
-                    "command": handler.command,
-                    "matcher": group.matcher,
-                    "timeout": handler.timeout,
-                }.items()
-                if value is not None
-            }
-            for group in groups
-            for handler in group.hooks
-            if isinstance(handler, CommandHook)
+            cursor_handler(group, handler) for group in groups for handler in group.hooks
         ]
         for event, groups in config.hooks.items()
     }

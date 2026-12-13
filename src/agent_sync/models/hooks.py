@@ -1,5 +1,5 @@
 from datetime import timedelta
-from typing import Annotated, ClassVar, Final, Literal, Self
+from typing import Annotated, ClassVar, Final, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -19,11 +19,7 @@ type HookEvent = Literal[
 LONGEST_SESSION_END_TIMEOUTS: Final[HarnessAdapter[timedelta | None]] = HarnessAdapter(
     claude=None, cursor=None, codex=timedelta(seconds=3)
 )
-
-
-PROMPT_HOOK_EVENTS: Final[frozenset[HookEvent]] = frozenset(
-    {"PreToolUse", "PostToolUse", "UserPromptSubmit", "SubagentStop", "Stop"}
-)
+EVERY_HOOK_EVENT: Final[frozenset[HookEvent]] = frozenset(get_args(HookEvent.__value__))
 
 
 class CommandHook(BaseModel):
@@ -31,7 +27,9 @@ class CommandHook(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    runs_in: ClassVar[HarnessAdapter[bool]] = HarnessAdapter(claude=True, cursor=True, codex=True)
+    runs_on: ClassVar[HarnessAdapter[frozenset[HookEvent]]] = HarnessAdapter(
+        claude=EVERY_HOOK_EVENT, cursor=EVERY_HOOK_EVENT, codex=EVERY_HOOK_EVENT
+    )
 
     type: Literal["command"]
     command: str = Field(min_length=1)
@@ -44,7 +42,11 @@ class PromptHook(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    runs_in: ClassVar[HarnessAdapter[bool]] = HarnessAdapter(claude=True, cursor=False, codex=False)
+    runs_on: ClassVar[HarnessAdapter[frozenset[HookEvent]]] = HarnessAdapter(
+        claude=frozenset({"PreToolUse", "PostToolUse", "UserPromptSubmit", "SubagentStop", "Stop"}),
+        cursor=frozenset(),
+        codex=frozenset(),
+    )
 
     type: Literal["prompt"]
     prompt: str = Field(min_length=1)
@@ -56,7 +58,7 @@ type HookHandler = Annotated[CommandHook | PromptHook, Field(discriminator="type
 
 
 class HookMatcher(BaseModel):
-    """Validate an event's matcher group and command handlers."""
+    """Validate an event's matcher group and its handlers."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -74,19 +76,19 @@ class HooksConfig(BaseModel):
     hooks: dict[HookEvent, list[HookMatcher]]
 
     @model_validator(mode="after")
-    def validate_prompt_events(self) -> Self:
-        """Register prompt handlers only on events whose harnesses evaluate prompts."""
+    def validate_handler_events(self) -> Self:
+        """Register each handler only on an event some harness runs that kind of handler on."""
 
         misplaced = sorted(
-            event
+            f"{handler.type} hooks on {event}"
             for event, groups in self.hooks.items()
-            if event not in PROMPT_HOOK_EVENTS
             for group in groups
-            if any(isinstance(handler, PromptHook) for handler in group.hooks)
+            for handler in group.hooks
+            if not any(event in handler.runs_on.for_harness(harness) for harness in Harness)
         )
 
         if misplaced:
-            raise ValueError(f"Prompt hooks cannot handle {', '.join(misplaced)}")
+            raise ValueError(f"No harness runs {', '.join(dict.fromkeys(misplaced))}")
 
         return self
 
@@ -98,7 +100,11 @@ class HooksConfig(BaseModel):
             event: [
                 group.model_copy(update={"hooks": handlers})
                 for group in event_groups
-                if (handlers := [handler for handler in group.hooks if handler.runs_in.for_harness(harness)])
+                if (
+                    handlers := [
+                        handler for handler in group.hooks if event in handler.runs_on.for_harness(harness)
+                    ]
+                )
             ]
             for event, event_groups in copy.hooks.items()
         }
