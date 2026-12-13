@@ -251,9 +251,9 @@ Prompt handlers accept `type: "prompt"`, a non-empty `prompt`, and an optional `
 integer `timeout`. The harness's own model evaluates the prompt, so a prompt handler references no
 hook file and needs no registration coverage. Agent Sync writes prompt handlers only to harnesses
 that run them, which is Claude Code's settings; the Codex and Cursor registrations leave them out,
-along with any matcher group or event they leave empty. Prompt handlers register only on
-`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SubagentStop` and `Stop`, the shared events
-Claude Code evaluates prompts on; any other event fails validation.
+along with any matcher group or event they leave empty. Claude Code evaluates prompt handlers on
+`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SubagentStop` and `Stop`; a prompt handler on
+any other event fails validation.
 
 ```json
 {
