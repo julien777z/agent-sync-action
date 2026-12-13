@@ -195,7 +195,7 @@ Put scripts and their supporting text files in `.agents/hooks/`. Agent Sync mirr
 intent. Executable source files, shell scripts, and files with a shebang become executable outputs.
 Hook sources must be regular files or directories; symlinks are rejected.
 
-Register shared command hooks for the supported harnesses in `.agents/hooks/hooks.json`:
+Register shared hooks for the supported harnesses in `.agents/hooks/hooks.json`:
 
 ```json
 {
@@ -246,6 +246,24 @@ matchers, and timeouts; it omits the unsupported description field. The canonica
 these documented shared events and fields; unknown or harness-specific options fail validation before
 outputs change. `SessionEnd` timeouts cannot exceed three seconds because Codex enforces that limit.
 Harness-only settings retain their native contracts.
+
+Prompt handlers accept `type: "prompt"`, a non-empty `prompt`, and an optional `model` and positive
+integer `timeout`. The harness's own model evaluates the prompt, so a prompt handler references no
+hook file and needs no registration coverage. Agent Sync writes prompt handlers only to harnesses
+that run them, which is Claude Code's settings; the Codex and Cursor registrations leave them out,
+along with any matcher group or event they leave empty. Prompt handlers register only on
+`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SubagentStop` and `Stop`, the shared events
+Claude Code evaluates prompts on; any other event fails validation.
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "prompt", "prompt": "Check the final reply: $ARGUMENTS", "timeout": 20 }] }
+    ]
+  }
+}
+```
 
 When hook sources exist, `hooks.json` is required. Each top-level file or folder under `hooks/`
 needs at least one command registration referencing that file or an entrypoint inside that folder.
