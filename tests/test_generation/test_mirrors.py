@@ -356,10 +356,12 @@ class TestMirrorIntegration:
         prompt = PromptHook(
             type="prompt", prompt="Judge the reply: $ARGUMENTS", model="small-model", timeout=20
         )
+
         config.hooks["Stop"] = [
             HookMatcher(hooks=[command.model_copy(), prompt]),
             HookMatcher(hooks=[prompt]),
         ]
+
         materialize_hooks(workspace, config)
 
         assert mirror_harnesses(workspace, dry_run=False) is False
@@ -374,6 +376,7 @@ class TestMirrorIntegration:
             {"hooks": [native_command, native_prompt]},
             {"hooks": [native_prompt]},
         ]
+
         assert codex["hooks"]["Stop"] == [{"hooks": [native_command]}]
         assert cursor["hooks"]["stop"] == [{"command": command.command, "timeout": command.timeout}]
         assert mirror_harnesses(workspace, dry_run=True) is False
