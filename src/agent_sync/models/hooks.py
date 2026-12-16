@@ -19,6 +19,7 @@ type HookEvent = Literal[
 LONGEST_SESSION_END_TIMEOUTS: Final[HarnessAdapter[timedelta | None]] = HarnessAdapter(
     claude=None, cursor=None, codex=timedelta(seconds=3)
 )
+
 EVERY_HOOK_EVENT: Final[frozenset[HookEvent]] = frozenset(get_args(HookEvent.__value__))
 
 
