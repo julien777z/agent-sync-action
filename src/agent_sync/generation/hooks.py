@@ -7,7 +7,7 @@ from agent_sync.generation.notice import GENERATED_FILE_NOTICE
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.hooks import CommandHook, HookEvent, HookHandler, HookMatcher, HooksConfig
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline
+from agent_sync.utils import ensure_trailing_newline
 from agent_sync.workspace import agents_dir, output_root
 
 NATIVE_HOOK_EVENTS: Final[dict[HookEvent, HarnessAdapter[str]]] = {
@@ -98,15 +98,11 @@ def hook_registration(context: GenerationContext, harness: Harness, values: obje
 
 
 def cursor_handler(group: HookMatcher, handler: HookHandler) -> dict[str, object]:
-    """Write one handler as a flat Cursor entry, which carries only commands."""
+    """Flatten one handler and its group's matcher into a Cursor entry, which names no handler type."""
 
-    match handler:
-        case CommandHook():
-            entry = {"command": handler.command, "matcher": group.matcher, "timeout": handler.timeout}
-
-            return {key: value for key, value in entry.items() if value is not None}
-        case _:
-            raise AgentSyncError(f"Cursor's hook registration cannot carry a {handler.type} handler")
+    return group.model_dump(exclude={"hooks"}, exclude_none=True) | handler.model_dump(
+        exclude={"type"}, exclude_none=True
+    )
 
 
 def generate_cursor_hooks(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:

@@ -6,7 +6,6 @@ from unittest import mock
 
 import pytest
 
-from agent_sync.generation.hooks import cursor_handler
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.models.workspace import Workspace
 from agent_sync.models.output import Harness, HarnessAdapter
@@ -390,7 +389,7 @@ class TestMirrorIntegration:
         assert "Stop" not in json.loads((workspace.root / ".codex/hooks.json").read_text())["hooks"]
         assert "stop" not in json.loads((workspace.root / ".cursor/hooks.json").read_text())["hooks"]
 
-    def test_each_harness_keeps_the_events_it_runs_a_handler_on(self) -> None:
+    def test_harness_keeps_only_handler_events_it_runs(self) -> None:
         """Test that a registration keeps a handler only on the events each harness declares for it."""
 
         prompt = PromptHook(type="prompt", prompt="Judge the reply: $ARGUMENTS")
@@ -406,14 +405,6 @@ class TestMirrorIntegration:
             assert list(config.for_harness(Harness.CLAUDE_CODE).hooks) == ["Stop"]
             assert list(config.for_harness(Harness.CURSOR).hooks) == ["SubagentStop"]
             assert config.for_harness(Harness.CODEX).hooks == {}
-
-    def test_cursor_registration_refuses_handlers_it_cannot_carry(self) -> None:
-        """Test that a handler reaching Cursor's flat registration without a command fails loudly."""
-
-        prompt = PromptHook(type="prompt", prompt="Judge the reply: $ARGUMENTS")
-
-        with pytest.raises(AgentSyncError, match="cannot carry a prompt handler"):
-            cursor_handler(HookMatcher(hooks=[prompt]), prompt)
 
     @pytest.mark.parametrize(
         ("event", "field", "value"),
