@@ -384,8 +384,8 @@ script and a longer file name such as `collect.py.evil` don't match.
 
 The rule also approves any file whose path ends in `/skills/release-notes/scripts/collect.py`, not
 only your skill's copy: for example `/tmp/x/skills/release-notes/scripts/collect.py`, or the same
-path under a cloned repository's `.claude/skills/`. Anyone who can create a file at such a path,
-anywhere the agent can reach, can have it run without a prompt.
+path under a cloned repository's `.claude/skills/`. Anyone who can create or change a file at such a
+path, anywhere the agent can reach, can have it run without a prompt.
 
 Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
 so neither gets a rule for a skill script.

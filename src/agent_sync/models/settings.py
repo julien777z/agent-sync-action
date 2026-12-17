@@ -145,7 +145,7 @@ class CommandPermissions(BaseModel):
         if not isinstance(entries, list):
             return entries
 
-        items = cast(list[object], entries)
+        items = cast("list[object]", entries)
 
         if any(isinstance(item, dict) for item in items):
             raise ValueError("Skill-script entries belong in allow; ask and deny take command prefixes only")
