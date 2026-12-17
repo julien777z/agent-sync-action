@@ -150,17 +150,13 @@ class TestSkillScriptPermissions:
         with pytest.raises(AgentSyncError, match=re.escape(error)):
             load_generation_context(workspace)
 
-    def test_ask_and_deny_take_skill_scripts(self, workspace: Workspace) -> None:
-        """Test that every decision renders a skill script for Claude Code with its native decision."""
+    @pytest.mark.parametrize("decision", ["ask", "deny"])
+    def test_only_allow_takes_skill_scripts(self, workspace: Workspace, decision: str) -> None:
+        """Test that a skill script under ask or deny fails validation instead of rendering a rule that can be bypassed."""
 
         materialize_script_skill(workspace)
-        (agents_dir(workspace) / "permissions.json").write_text(
-            json.dumps({"ask": [SCRIPT_ENTRY], "deny": [{**SCRIPT_ENTRY, "arguments": ["--delete"]}]})
-        )
 
-        mirror_harnesses(workspace, dry_run=False)
+        (agents_dir(workspace) / "permissions.json").write_text(json.dumps({decision: [SCRIPT_ENTRY]}))
 
-        assert json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"] == {
-            "ask": [f"Bash(python3 {CLAUDE_SCRIPT})", f"Bash(python3 {CLAUDE_SCRIPT} *)"],
-            "deny": [f"Bash(python3 {CLAUDE_SCRIPT} --delete)", f"Bash(python3 {CLAUDE_SCRIPT} --delete *)"],
-        }
+        with pytest.raises(AgentSyncError, match=rf"{decision}\.0\n  Input should be a valid list"):
+            load_generation_context(workspace)

@@ -134,8 +134,8 @@ class CommandPermissions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     allow: list[CommandEntry] = Field(default_factory=list[CommandEntry])
-    ask: list[CommandEntry] = Field(default_factory=list[CommandEntry])
-    deny: list[CommandEntry] = Field(default_factory=list[CommandEntry])
+    ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+    deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
 
     @field_validator("allow", "ask", "deny")
     @classmethod
@@ -158,14 +158,9 @@ class CommandPermissions(BaseModel):
 
     @property
     def skill_scripts(self) -> list[SkillScriptCommand]:
-        """Return every entry that names a skill's script."""
+        """Return every allowed entry that names a skill's script."""
 
-        return [
-            entry
-            for decision in NATIVE_COMMAND_DECISIONS
-            for entry in self.entries(decision)
-            if isinstance(entry, SkillScriptCommand)
-        ]
+        return [entry for entry in self.allow if isinstance(entry, SkillScriptCommand)]
 
 
 class SourceConfig(BaseModel):
