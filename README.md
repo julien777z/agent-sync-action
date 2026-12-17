@@ -321,7 +321,7 @@ generated registration.
 ### Shared Command Permissions
 
 Define command permissions in `.agents/permissions.json`. Each `allow`, `ask`, or `deny` entry is
-a literal argument prefix or a [skill script](#skill-scripts):
+a literal argument prefix. An `allow` entry can also name a [skill script](#skill-scripts):
 
 ```json
 {
@@ -338,8 +338,10 @@ matching commands outside its sandbox, so keep grants scoped to trusted commands
 
 #### Skill Scripts
 
-An entry can also name a script inside one of your skills, by its path relative to the skill
-directory:
+An `allow` entry can also name a script inside one of your skills, by its path relative to the
+skill directory. `ask` and `deny` don't take skill scripts: Codex gets no rule for one, and on
+Claude Code the script still runs without the rule matching from inside the skill directory or
+through `env` or `uv run`, so such a rule wouldn't stop it:
 
 ```json
 {
@@ -375,15 +377,18 @@ so the rule approves any `python3` command in which `/skills/release-notes/scrip
 followed by a space or the end of the command. That includes
 `python3 -c '…' x/skills/release-notes/scripts/collect.py`, which runs the inline code. Without an
 `interpreter`, the `*` also stands in for the program, so the rule approves any command at all in
-which that path is followed by a space or the end, such as `rm -rf build x/skills/…/collect.py`.
+which that path is followed by a space or the end, such as `rm -rf build x/skills/…/collect.py` or
+`bash -c '<anything>' x/skills/release-notes/scripts/collect.py`.
 Claude Code keeps such a rule and warns about it at startup. A different skill name, a different
 script and a longer file name such as `collect.py.evil` don't match.
 
+The rule also approves any file whose path ends in `/skills/release-notes/scripts/collect.py`, not
+only your skill's copy: for example `/tmp/x/skills/release-notes/scripts/collect.py`, or the same
+path under a cloned repository's `.claude/skills/`. Anyone who can create or change a file at such a
+path, anywhere the agent can reach, can have it run without a prompt.
+
 Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
 so neither gets a rule for a skill script.
-
-An allowed script runs without a prompt, so anyone who can change the script can run code through
-it.
 
 ## External Skills
 
