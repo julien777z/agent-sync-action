@@ -1,6 +1,6 @@
 import json
 import tomllib
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -136,6 +136,21 @@ class CommandPermissions(BaseModel):
     allow: list[CommandEntry] = Field(default_factory=list[CommandEntry])
     ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
     deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
+
+    @field_validator("ask", "deny", mode="before")
+    @classmethod
+    def reject_skill_scripts(cls, entries: object) -> object:
+        """Reject skill-script entries outside allow, where no harness can enforce them."""
+
+        if not isinstance(entries, list):
+            return entries
+
+        items = cast(list[object], entries)
+
+        if any(isinstance(item, dict) for item in items):
+            raise ValueError("Skill-script entries belong in allow; ask and deny take command prefixes only")
+
+        return items
 
     @field_validator("allow", "ask", "deny")
     @classmethod

@@ -158,5 +158,7 @@ class TestSkillScriptPermissions:
 
         (agents_dir(workspace) / "permissions.json").write_text(json.dumps({decision: [SCRIPT_ENTRY]}))
 
-        with pytest.raises(AgentSyncError, match=rf"{decision}\.0\n  Input should be a valid list"):
+        with pytest.raises(
+            AgentSyncError, match=rf"{decision}\n  Value error, Skill-script entries belong in allow"
+        ):
             load_generation_context(workspace)
