@@ -27,6 +27,7 @@ from agent_sync.workspace import (
     agents_dir,
     delete_path,
     find_parent_blockers,
+    is_relocated,
     output_root,
     read_link,
     read_optional_text,
@@ -134,7 +135,7 @@ def holds_only(path: Path, paths: set[Path]) -> bool:
 def find_abandoned_outputs(workspace: Workspace, manifest: Manifest) -> set[Path]:
     """Find where this run's own outputs sit at the repository root, left by a relocated output."""
 
-    if output_root(workspace) == workspace.root:
+    if not is_relocated(workspace):
         return set()
 
     relocated = {

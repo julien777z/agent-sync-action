@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "pydantic>=2.13.5,<3",
+    "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.15.0,<3",
     "pyyaml>=6.0.3",
 ]
@@ -30,6 +30,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 env = [
     "GH_TOKEN=test-token",

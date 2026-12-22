@@ -13,13 +13,11 @@ class TestInstructions:
     """Exercise generated root guidance and its ownership boundary."""
 
     @pytest.mark.parametrize("scope_key", ["paths", "globs"], ids=["canonical", "alias"])
-    @pytest.mark.parametrize("output_dirname", ["", ".generated"], ids=["root", "relocated"])
     def test_orders_sources_and_keeps_scoped_bodies_in_mirrors(
-        self, workspace: Workspace, output_dirname: str, scope_key: str
+        self, workspace: Workspace, scope_key: str
     ) -> None:
         """Keep global, always-on, project, and pointers in that order."""
 
-        workspace = workspace.model_copy(update={"output_dirname": output_dirname})
         (agents_dir(workspace) / "global.md").write_text("---\ndescription: global\n---\n\nGlobal text.\n")
         rules = agents_dir(workspace) / "rules"
         rules.mkdir()
@@ -54,6 +52,41 @@ class TestInstructions:
         config = tomllib.loads((output_root(workspace) / ".codex/config.toml").read_text())
         assert config["project_doc_max_bytes"] == len(content.encode("utf-8"))
         assert mirror_harnesses(workspace, dry_run=True) is False
+
+    def test_relocated_trees_hold_the_shared_guidance(self, workspace: Workspace) -> None:
+        """Move global and always-on guidance out of the root document into every relocated tree."""
+
+        workspace = workspace.model_copy(update={"output_dirname": ".generated"})
+        rules = agents_dir(workspace) / "rules"
+        rules.mkdir()
+        (agents_dir(workspace) / "global.md").write_text("---\ndescription: global\n---\n\nGlobal text.\n")
+        (rules / "always.md").write_text("---\nalwaysApply: true\n---\n\nAlways text.\n")
+        (rules / "scoped.md").write_text("---\npaths: '**/*.py'\nalwaysApply: false\n---\n\nScoped text.\n")
+        (agents_dir(workspace) / "project.md").write_text("Project text.\n")
+
+        assert mirror_harnesses(workspace, dry_run=False) is False
+        root = (workspace.root / "AGENTS.md").read_text()
+        assert "Project text." in root
+        assert "Read `.agents/rules/scoped.md`" in root
+        assert "Global text." not in root
+        assert "Always text." not in root
+
+        codex = output_root(workspace) / ".codex/AGENTS.md"
+        assert codex.read_text().index("Global text.") < codex.read_text().index("Always text.")
+        assert "Project text." not in codex.read_text()
+
+        for tree, extension in ((".claude", "md"), (".cursor", "mdc")):
+            installed = output_root(workspace) / tree / "rules"
+            assert "Global text." in (installed / f"global.{extension}").read_text()
+            assert "Always text." in (installed / f"always.{extension}").read_text()
+            assert "Scoped text." in (installed / f"scoped.{extension}").read_text()
+
+        assert mirror_harnesses(workspace, dry_run=True) is False
+
+        (agents_dir(workspace) / "global.md").unlink()
+        (rules / "always.md").unlink()
+        assert mirror_harnesses(workspace, dry_run=False) is False
+        assert not codex.exists()
 
     @pytest.mark.parametrize("filename", ["global.md", "project.md"])
     def test_each_root_source_works_alone(self, workspace: Workspace, filename: str) -> None:

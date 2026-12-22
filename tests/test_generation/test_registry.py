@@ -19,4 +19,5 @@ class TestArtifactRegistry:
             ArtifactKind.RULE: {Harness.CLAUDE_CODE, Harness.CURSOR, Harness.CODEX},
             ArtifactKind.HOOK: {Harness.CLAUDE_CODE, Harness.CURSOR, Harness.CODEX},
             ArtifactKind.SETTING: {Harness.CLAUDE_CODE, Harness.CODEX},
+            ArtifactKind.INSTRUCTIONS: {Harness.CODEX},
         }

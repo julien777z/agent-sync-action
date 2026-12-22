@@ -6,7 +6,7 @@ from agent_sync.models.document import FrontMatterValues
 from agent_sync.models.generation import GenerationContext, RuleMirrorFormat
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
-from agent_sync.workspace import output_root
+from agent_sync.workspace import is_relocated, output_root
 
 RULE_MIRROR_FORMATS: Final[HarnessAdapter[RuleMirrorFormat | None]] = HarnessAdapter(
     claude=RuleMirrorFormat(extension=".md", scope_key="paths"),
@@ -16,7 +16,7 @@ RULE_MIRROR_FORMATS: Final[HarnessAdapter[RuleMirrorFormat | None]] = HarnessAda
 
 
 def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
-    """Render each scoped canonical rule in one harness's native rule format."""
+    """Render each canonical rule the root AGENTS.md leaves out in one harness's native rule format."""
 
     rule_format = RULE_MIRROR_FORMATS.for_harness(harness)
 
@@ -26,8 +26,11 @@ def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[
     rules_dir = harness.root(output_root(context.workspace)) / "rules"
     outputs: list[GeneratedOutput] = []
 
-    for source in context.rules:
-        if not source.body or source.front_matter.always_apply:
+    relocated = is_relocated(context.workspace)
+    shared = [context.global_rule] if relocated and context.global_rule else []
+
+    for source in [*shared, *context.rules]:
+        if not source.body or (source.front_matter.always_apply and not relocated):
             continue
 
         values = FrontMatterValues.model_validate(

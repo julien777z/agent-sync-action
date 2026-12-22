@@ -88,18 +88,18 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
     )
 
 
-def load_root_instructions(workspace: Workspace, filename: str) -> str:
-    """Read optional root guidance without its front matter."""
+def load_root_rule(workspace: Workspace, filename: str) -> RuleSource | None:
+    """Read one optional root guidance file as a rule."""
 
     path = agents_dir(workspace) / filename
     content = read_optional_text(path)
 
     if content is None:
-        return ""
+        return None
 
-    _, body = parse_markdown(content, AgentFrontMatter, str(path))
+    front_matter, body = parse_markdown(content, RuleFrontMatter, str(path))
 
-    return body
+    return RuleSource(slug=path.stem, path=path, front_matter=front_matter, body=body)
 
 
 def load_skill(slug: str, directory: Path) -> SkillSource:
@@ -227,11 +227,10 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
         for path, slug, front_matter, body in load_markdown_sources(workspace, "rules", RuleFrontMatter)
     ]
 
+    global_rule = load_root_rule(workspace, "global.md")
+    project_rule = load_root_rule(workspace, "project.md")
     instructions = render_instructions(
-        workspace,
-        rules,
-        load_root_instructions(workspace, "global.md"),
-        load_root_instructions(workspace, "project.md"),
+        workspace, rules, global_rule, project_rule.body if project_rule else ""
     )
 
     return GenerationContext(
@@ -240,6 +239,7 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
         skills=skills,
         agents=tuple(agents),
         rules=tuple(rules),
+        global_rule=global_rule,
         hooks=tuple(hooks),
         hook_config=hook_config,
         instructions=instructions,

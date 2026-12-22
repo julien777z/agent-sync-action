@@ -2,7 +2,7 @@ from typing import Final
 
 from agent_sync.generation.agents import generate_agents
 from agent_sync.generation.hooks import generate_codex_hooks, generate_cursor_hooks, generate_hook_files
-from agent_sync.generation.instructions import generate_instructions
+from agent_sync.generation.instructions import generate_instructions, generate_shared_instructions
 from agent_sync.generation.rules import generate_codex_rules, generate_rule_mirrors
 from agent_sync.generation.settings import (
     generate_claude_code_settings,
@@ -44,6 +44,11 @@ ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
         handlers=HarnessAdapter(
             claude=generate_claude_code_settings, cursor=None, codex=generate_codex_settings
         ),
+    ),
+    ArtifactKind.INSTRUCTIONS: ArtifactRegistration(
+        owned_directory=None,
+        owned_files=HarnessAdapter(claude=(), cursor=(), codex=("AGENTS.md",)),
+        handlers=HarnessAdapter(claude=None, cursor=None, codex=generate_shared_instructions),
     ),
 }
 

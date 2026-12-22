@@ -73,6 +73,7 @@ class GenerationContext(BaseModel):
     skills: tuple[SkillSource, ...]
     agents: tuple[AgentSource, ...]
     rules: tuple[RuleSource, ...]
+    global_rule: RuleSource | None = None
     hooks: tuple[HookSource, ...]
     hook_config: HooksConfig | None = None
     instructions: str

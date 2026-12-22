@@ -72,9 +72,9 @@ jobs:
 | `agents/` | Agent definitions mirrored to supported harnesses. |
 | `hooks/` | Hook scripts and supporting text files mirrored recursively, with required event registration in `hooks.json`. |
 | `models/` | Per-agent harness model overrides. |
-| `global.md` | Optional guidance placed first in `AGENTS.md`. |
+| `global.md` | Optional guidance placed first in `AGENTS.md`, or in the `output-dir` trees. |
 | `project.md` | Optional project guidance placed after always-on rules in `AGENTS.md`. |
-| `rules/` | Rules placed in `AGENTS.md` when always-on, or mirrored to Claude Code and Cursor when scoped. |
+| `rules/` | Rules placed in `AGENTS.md` (or the `output-dir` trees) when always-on, or mirrored to Claude Code and Cursor when scoped. |
 | `settings/` | Harness settings and default model configuration. |
 | `permissions.json` | Shared shell command prefixes and skill scripts for Claude Code and Codex. |
 | `skills/` | Skill directories mirrored to each harness, grouped in folders when you want them sorted. |
@@ -139,14 +139,18 @@ accepts, so you never write a per-harness block.
 ### Output Location
 
 The generated `.claude/`, `.cursor/`, and `.codex/` trees land at the repository root, where each
-harness looks. Point `output-dir` at a directory to gather them below it instead. `AGENTS.md`
-stays at the repository root, and the workflow commits it alongside `.agents/`.
+harness looks. Point `output-dir` at a directory to gather them below it instead, for installing
+into each user's own configuration. Global guidance and always-on rules then move into that
+directory too, as Claude Code and Cursor rules and as `.codex/AGENTS.md`, so a session with them
+installed does not load them twice. The root `AGENTS.md` keeps the project guidance and scoped rule
+pointers, and the workflow commits it alongside `.agents/`.
 
 ### Root Instructions
 
 Agent Sync strips front matter from optional `.agents/global.md` and `.agents/project.md` and
 generates `AGENTS.md` in this order: global guidance, `alwaysApply: true` rule bodies, project
-guidance, then concise pointers to `alwaysApply: false` rules. Scoped rule bodies appear only in
+guidance, then concise pointers to `alwaysApply: false` rules. With `output-dir` set, the first two
+go to the generated trees instead. Scoped rule bodies appear only in
 the Claude Code and Cursor mirrors. Each pointer includes the rule description, canonical path, and
 file patterns. A scoped rule without file patterns is pointed to by topic; Claude Code loads a rule
 without `paths` unconditionally. Codex document capacity is sized to the generated file. If there
