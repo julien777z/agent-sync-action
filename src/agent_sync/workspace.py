@@ -18,6 +18,12 @@ def output_root(workspace: Workspace) -> Path:
     return workspace.root / workspace.output_dirname if workspace.output_dirname else workspace.root
 
 
+def is_relocated(workspace: Workspace) -> bool:
+    """Report whether generated harness trees sit outside the repository root."""
+
+    return output_root(workspace) != workspace.root
+
+
 def settings_dir(workspace: Workspace) -> Path:
     """Return the canonical harness settings directory."""
 
