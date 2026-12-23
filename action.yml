@@ -10,9 +10,6 @@ inputs:
   github-token:
     description: Token used to commit and push changes (or open a pull request).
     default: ${{ github.token }}
-  refresh-external-resources:
-    description: Force vendoring external skills and resources from the registry before mirroring.
-    default: "false"
   skills-cli-version:
     description: Version of the skills CLI used to update external skills.
     default: "1.5.13"
@@ -26,7 +23,7 @@ inputs:
     description: Directory holding generated harness trees, relative to the repository root; empty writes them at the root.
     default: ""
   dry-run:
-    description: Report changes without writing; harness mirror drift fails while external updates remain informational.
+    description: Report changes without writing; harness mirror drift and external resources that cannot be fetched fail, while available external updates are informational.
     default: "false"
 
 runs:
@@ -37,22 +34,7 @@ runs:
       with:
         python-version-file: ${{ github.action_path }}/.python-version
 
-    - name: Decide external-resource refresh
-      id: refresh
-      shell: bash
-      env:
-        REFRESH: ${{ inputs.refresh-external-resources }}
-        EVENT_NAME: ${{ github.event_name }}
-        BEFORE: ${{ github.event.before }}
-        CURRENT_SHA: ${{ github.sha }}
-        AGENTS_DIR: ${{ inputs.agents-dir }}
-      run: >-
-        python "$GITHUB_ACTION_PATH/.github/scripts/refresh_external_resources.py"
-        --force "$REFRESH" --event "$EVENT_NAME" --before "$BEFORE"
-        --current "$CURRENT_SHA" --agents-dir "$AGENTS_DIR"
-
     - name: Read Node version
-      if: ${{ steps.refresh.outputs.enabled == 'true' || inputs.mode == 'commit' }}
       id: node
       shell: bash
       run: |
@@ -61,7 +43,6 @@ runs:
         echo "version=$node_version" >> "$GITHUB_OUTPUT"
 
     - name: Set up Node
-      if: ${{ steps.refresh.outputs.enabled == 'true' || inputs.mode == 'commit' }}
       uses: actions/setup-node@v6
       with:
         node-version: ${{ steps.node.outputs.version }}
@@ -71,7 +52,8 @@ runs:
       run: python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH"
 
     - name: Refresh external resources
-      if: ${{ steps.refresh.outputs.enabled == 'true' }}
+      id: refresh
+      continue-on-error: true
       shell: bash
       env:
         AGENT_SYNC_SKILLS_CLI_VERSION: ${{ inputs.skills-cli-version }}
@@ -89,7 +71,6 @@ runs:
       if: ${{ inputs.dry-run != 'true' }}
       shell: bash
       env:
-        AGENT_SYNC_SKILLS_CLI_VERSION: ${{ inputs.skills-cli-version }}
         GH_TOKEN: ${{ inputs.github-token }}
         MODE: ${{ inputs.mode }}
         AGENTS_DIR: ${{ inputs.agents-dir }}
@@ -107,3 +88,10 @@ runs:
         AGENTS_DIR: ${{ inputs.agents-dir }}
         OUTPUT_DIR: ${{ inputs.output-dir }}
       run: python -m agent_sync mirror-harnesses --root . --agents-dir "$AGENTS_DIR" --output-dir "$OUTPUT_DIR" --dry-run
+
+    - name: Report failed external resources
+      if: ${{ steps.refresh.outcome == 'failure' }}
+      shell: bash
+      run: |
+        echo "::error::Some external resources could not be refreshed; see the Refresh external resources step."
+        exit 1

@@ -124,41 +124,12 @@ def open_sync_pull_request(ref: str) -> None:
     )
 
 
-def refresh_if_registry_changed(agents_dir: str, previous_head: str) -> None:
-    """Refresh external resources when the rebase brought in a changed resource registry."""
-
-    registry = str(Path(agents_dir) / "external_resources.json")
-    changed = subprocess.run(["git", "diff", "--quiet", previous_head, "HEAD", "--", registry], check=False)
-
-    if changed.returncode == 0:
-        return
-
-    if changed.returncode != 1:
-        raise RuntimeError("Unable to compare external-resource registry revisions")
-
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "agent_sync",
-            "refresh-external-resources",
-            "--root",
-            ".",
-            "--agents-dir",
-            agents_dir,
-        ],
-        check=True,
-    )
-
-
 def push_with_rebase(action_path: Path, agents_dir: str, output_dir: str, ref: str) -> None:
     """Rebase onto the remote, regenerate and push, retrying when another push lands first."""
 
     for attempt in range(1, PUSH_ATTEMPTS + 1):
-        previous_head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         run_git("pull", "--rebase", "origin", ref)
 
-        refresh_if_registry_changed(agents_dir, previous_head)
         mirror_harnesses(agents_dir, output_dir)
         stage_generated_paths(action_path, agents_dir, output_dir)
 

@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,10 +53,6 @@ class TestAction:
                 "description": "Token used to commit and push changes (or open a pull request).",
                 "default": "${{ github.token }}",
             },
-            "refresh-external-resources": {
-                "description": "Force vendoring external skills and resources from the registry before mirroring.",
-                "default": "false",
-            },
             "skills-cli-version": {
                 "description": "Version of the skills CLI used to update external skills.",
                 "default": "1.5.13",
@@ -81,8 +76,8 @@ class TestAction:
             },
             "dry-run": {
                 "description": (
-                    "Report changes without writing; harness mirror drift fails while external updates "
-                    "remain informational."
+                    "Report changes without writing; harness mirror drift and external resources that "
+                    "cannot be fetched fail, while available external updates are informational."
                 ),
                 "default": "false",
             },
@@ -124,60 +119,6 @@ class TestAction:
         action_text = Path("action.yml").read_text(encoding="utf-8")
 
         assert 'python "$GITHUB_ACTION_PATH/.github/scripts/persist_changes.py"' in action_text
-
-    @pytest.mark.parametrize("first_push", [False, True], ids=["existing-branch", "new-branch"])
-    def test_refresh_detects_registry_changes_with_a_dot_prefixed_agents_dir(
-        self, tmp_path: Path, first_push: bool
-    ) -> None:
-        """Detect registry changes on existing and new branches with an equivalent agents path."""
-
-        subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
-
-        registry = tmp_path / ".agents/external_resources.json"
-        registry.parent.mkdir()
-        registry.write_text('{"resources":[]}\n')
-
-        subprocess.run(["git", "add", ".agents/external_resources.json"], cwd=tmp_path, check=True)
-        commit = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet"]
-
-        subprocess.run([*commit, "-m", "initial"], cwd=tmp_path, check=True)
-
-        before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
-
-        registry.write_text('{"resources":[{"kind":"directory"}]}\n')
-
-        subprocess.run(["git", "add", ".agents/external_resources.json"], cwd=tmp_path, check=True)
-        subprocess.run([*commit, "-m", "update"], cwd=tmp_path, check=True)
-
-        current = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
-
-        output = tmp_path / "action-output"
-        env = {
-            **os.environ,
-            "GITHUB_OUTPUT": str(output),
-        }
-
-        subprocess.run(
-            [
-                sys.executable,
-                str(Path(".github/scripts/refresh_external_resources.py").resolve()),
-                "--force",
-                "false",
-                "--event",
-                "push",
-                "--before",
-                "0" * 40 if first_push else before,
-                "--current",
-                current,
-                "--agents-dir",
-                "./.agents",
-            ],
-            cwd=tmp_path,
-            env=env,
-            check=True,
-        )
-
-        assert output.read_text() == "enabled=true\n"
 
     def test_overtaken_push_is_retried(
         self,
@@ -316,17 +257,27 @@ class TestAction:
 
         assert "poetry run python -m agent_sync mirror-harnesses --root ." in workflow_text
         assert "uses: ./" in workflow_text
-        assert 'refresh-external-resources: "true"' in workflow_text
 
-    def test_sets_up_node_when_vendoring_may_run(self) -> None:
-        """Test that Node setup covers initial and post-rebase vendoring."""
+    def test_reads_the_node_version_from_the_version_file(self) -> None:
+        """Test that Node setup uses the action's own version file."""
 
         action_text = Path("action.yml").read_text(encoding="utf-8")
 
         assert "node_version=\"$(tr -d '[:space:]'" in action_text
         assert "node-version: ${{ steps.node.outputs.version }}" in action_text
         assert "node-version-file: ${{ github.action_path }}/.nvmrc" not in action_text
-        assert "steps.refresh.outputs.enabled == 'true' || inputs.mode == 'commit'" in action_text
+
+    def test_every_run_refreshes_and_reports_a_failure_last(self) -> None:
+        """Test that a failed refresh lets the sync finish before failing the run."""
+
+        steps = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+        refresh = next(step for step in steps if step.get("id") == "refresh")
+
+        assert "refresh-external-resources" in refresh["run"]
+        assert "if" not in refresh
+        assert refresh["continue-on-error"] is True
+        assert steps[-1]["if"] == "${{ steps.refresh.outcome == 'failure' }}"
+        assert "exit 1" in steps[-1]["run"]
 
     def test_agent_sync_workflow_runs_on_feature_branches(self) -> None:
         """Test that repository mirroring is not restricted to the default branch."""

@@ -1,9 +1,10 @@
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Final
+
+from agent_sync.utils import run_command
 
 LEGAL_FILE_PREFIXES: Final[tuple[str, ...]] = ("LICENSE", "COPYING", "NOTICE")
 REPOSITORY_URL_TEMPLATE: Final[str] = "https://github.com/{repository}.git"
@@ -13,7 +14,7 @@ def resolve_revision(repository: str) -> str:
     """Resolve a GitHub repository HEAD to one immutable commit SHA."""
 
     command = ["git", "ls-remote", REPOSITORY_URL_TEMPLATE.format(repository=repository), "HEAD"]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = run_command(command)
     revision = result.stdout.split(maxsplit=1)[0] if result.stdout.strip() else ""
 
     if result.returncode != 0 or re.fullmatch(r"[0-9a-fA-F]{40}", revision) is None:
@@ -28,13 +29,7 @@ def resolve_revision(repository: str) -> str:
 def run_git(command: list[str]) -> None:
     """Run one git command, raising with its output when it fails."""
 
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"},
-    )
+    result = run_command(command, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"})
 
     if result.returncode != 0:
         raise RuntimeError(f"`{' '.join(command)}` failed (exit {result.returncode}):\n{result.stderr}")

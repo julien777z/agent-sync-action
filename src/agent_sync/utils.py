@@ -2,7 +2,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
+from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Final, Literal
 
@@ -13,6 +16,7 @@ class AgentSyncError(ValueError):
     """Report invalid canonical input or an unsafe generated state."""
 
 
+COMMAND_TIMEOUT: Final[timedelta] = timedelta(minutes=5)
 SAFE_SLUG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 type TreeEntry = tuple[Literal["file", "directory", "link", "other"], bytes]
 
@@ -27,6 +31,25 @@ def escapes_base_directory(value: Path) -> bool:
     """Report whether a path is absolute or reaches outside its base with a parent segment."""
 
     return value.is_absolute() or ".." in value.parts
+
+
+def run_command(
+    command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run one command to completion within the time limit and capture its output."""
+
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=COMMAND_TIMEOUT.total_seconds(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"`{' '.join(command)}` timed out after {COMMAND_TIMEOUT}") from exc
 
 
 def load_json_model[T: BaseModel](

@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -6,7 +7,7 @@ import pytest
 
 from agent_sync.config import ActionConfig
 from agent_sync.document import parse_markdown
-from agent_sync.external_resources import installer, skills
+from agent_sync.external_resources import github, installer, skills
 from agent_sync.external_resources.github import copy_legal_files, download_snapshot, resolve_revision
 from agent_sync.external_resources.skills import normalize_skill_metadata, update_external_skill
 from agent_sync.models.registry import ExternalSkill
@@ -117,17 +118,13 @@ class TestExternalSkillBoundaries:
         revision = "a" * 40
 
         def fake_run(
-            command: list[str],
-            *,
-            capture_output: bool,
-            text: bool,
-            check: bool,
+            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
         ) -> subprocess.CompletedProcess[str]:
             """Return a successful immutable revision lookup."""
 
             return subprocess.CompletedProcess(command, 0, f"{revision}\tHEAD\n", "")
 
-        monkeypatch.setattr(subprocess, "run", fake_run)
+        monkeypatch.setattr(github, "run_command", fake_run)
 
         assert resolve_revision("example/repository") == revision
 
@@ -135,17 +132,13 @@ class TestExternalSkillBoundaries:
         """Test that unusable remote output fails before sources can be mixed."""
 
         def fake_run(
-            command: list[str],
-            *,
-            capture_output: bool,
-            text: bool,
-            check: bool,
+            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
         ) -> subprocess.CompletedProcess[str]:
             """Return an invalid revision lookup result."""
 
             return subprocess.CompletedProcess(command, 0, "not-a-sha\tHEAD\n", "")
 
-        monkeypatch.setattr(subprocess, "run", fake_run)
+        monkeypatch.setattr(github, "run_command", fake_run)
 
         with pytest.raises(RuntimeError, match="git ls-remote"):
             resolve_revision("example/repository")
@@ -200,12 +193,7 @@ class TestExternalSkillBoundaries:
         captured_documents: list[str] = []
 
         def fake_run(
-            command: list[str],
-            *,
-            cwd: Path,
-            capture_output: bool,
-            text: bool,
-            check: bool,
+            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
         ) -> subprocess.CompletedProcess[str]:
             """Capture one installer invocation."""
 
@@ -214,7 +202,7 @@ class TestExternalSkillBoundaries:
 
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        monkeypatch.setattr(installer.subprocess, "run", fake_run)
+        monkeypatch.setattr(installer, "run_command", fake_run)
         skill = ExternalSkill(
             kind="skill",
             name="sample",

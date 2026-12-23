@@ -17,8 +17,8 @@ directory.
 
 ### Mirror Agent Configuration
 
-Use this workflow to mirror `.agents/` whenever its configuration changes on
-`main`.
+Use this workflow to mirror `.agents/`, and update registered external sources, whenever its
+configuration changes on `main`.
 
 ```yaml
 name: Agent Sync
@@ -40,15 +40,18 @@ jobs:
       - uses: julien777z/agent-sync-action@v0
 ```
 
-### Sync External Sources
+### Sync on a Schedule
 
-Use this scheduled workflow to install registered external skills and reference
-directories, then mirror any resulting skill changes.
+Add a schedule to pick up external source updates between configuration changes.
 
 ```yaml
-name: Sync External Sources
+name: Agent Sync
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".agents/**"
   schedule:
     - cron: "0 6 * * 1" # every Monday
 
@@ -61,8 +64,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: julien777z/agent-sync-action@v0
-        with:
-          refresh-external-resources: true
 ```
 
 ## Layout
@@ -123,12 +124,11 @@ linked folders is an error.
 | Input | Default | Purpose |
 |---|---|---|
 | `github-token` | `${{ github.token }}` | Token used to commit, push, or open a pull request. |
-| `refresh-external-resources` | `false` | Update registered external skills and resources before mirroring. |
 | `skills-cli-version` | `1.5.13` | Version of the skills CLI used to update external skills. |
 | `mode` | `commit` | Persist changes with `commit` or `pull-request`. |
 | `agents-dir` | `.agents` | Agent configuration source directory. |
 | `output-dir` | *(root)* | Directory holding the generated harness trees. |
-| `dry-run` | `false` | Report differences without writing or committing; mirror drift fails the run, external-skill differences are informational. |
+| `dry-run` | `false` | Report differences without writing or committing; mirror drift and external sources that cannot be fetched fail the run, available external updates are informational. |
 
 ## Options
 
@@ -431,9 +431,9 @@ For example, this installs the
 - `skill_name_override`: optional local name for the skill directory and `SKILL.md` front matter.
   The upstream skill still comes from `skill` (or `name` when `skill` is omitted). A refresh
   moves an existing vendored skill from `name` to `skill_name_override`.
-- `update_on_sync`: required. Set this to `true` to install the skill whenever external
-  resources refresh: when `refresh-external-resources` is `true`, on a scheduled workflow run, or
-  after a push changes `.agents/external_resources.json`.
+- `update_on_sync`: required. Set this to `true` to install the skill's latest upstream version on
+  every run of the action. A source that cannot be fetched keeps its current files while everything
+  else syncs, and the run then fails naming it.
 
 ### Category Folders
 

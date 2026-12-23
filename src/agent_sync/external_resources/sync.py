@@ -40,14 +40,21 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
         return
 
     changed_count = 0
+    failures: list[str] = []
 
     for resource in updatable_resources:
-        if isinstance(resource, ExternalSkill):
-            changed = update_external_skill(resource, agents_dir(workspace) / "skills", dry_run, config)
-            name = resource.local_name
-        else:
-            changed = update_external_directory(workspace, resource, dry_run)
-            name = resource.name
+        name = resource.local_name if isinstance(resource, ExternalSkill) else resource.name
+
+        try:
+            if isinstance(resource, ExternalSkill):
+                changed = update_external_skill(resource, agents_dir(workspace) / "skills", dry_run, config)
+            else:
+                changed = update_external_directory(workspace, resource, dry_run)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("  %s (%s): failed", name, resource.repo)
+            failures.append(f"{name}: {exc}")
+
+            continue
 
         status = ResourceUpdateStatus.UNCHANGED
         if changed:
@@ -60,3 +67,9 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
         logger.info("%d of %d external resource(s) would change.", changed_count, len(updatable_resources))
     else:
         logger.info("%d of %d external resource(s) changed.", changed_count, len(updatable_resources))
+
+    if failures:
+        raise RuntimeError(
+            f"{len(failures)} of {len(updatable_resources)} external resource(s) failed:\n"
+            + "\n".join(failures)
+        )

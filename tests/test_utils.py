@@ -1,14 +1,17 @@
+import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
-from agent_sync.utils import trees_differ
+from agent_sync import utils
+from agent_sync.utils import run_command, trees_differ
 from tests.factories import materialize_tree
 
 
-class TestTreesDiffer:
-    """Test that directory tree comparisons work."""
+class TestUtils:
+    """Test that shared file and command helpers work."""
 
     def test_detects_changes(
         self,
@@ -50,3 +53,11 @@ class TestTreesDiffer:
             extra.symlink_to("missing")
 
         assert trees_differ(source, destination)
+
+    def test_stalled_command_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test that a command outlasting the time limit is stopped and reported."""
+
+        monkeypatch.setattr(utils, "COMMAND_TIMEOUT", timedelta(milliseconds=100))
+
+        with pytest.raises(RuntimeError, match="timed out after 0:00:00.1"):
+            run_command([sys.executable, "-c", "import time; time.sleep(60)"])

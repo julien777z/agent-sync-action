@@ -1,7 +1,6 @@
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Final
 
@@ -11,6 +10,7 @@ from agent_sync.config import ActionConfig
 from agent_sync.document import parse_markdown
 from agent_sync.models.document import SkillFrontMatter
 from agent_sync.models.registry import ExternalSkill
+from agent_sync.utils import run_command
 
 SKILLS_CLI_AGENT: Final[str] = "universal"
 UNQUOTED_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
@@ -63,13 +63,7 @@ def install_skill(
         "--copy",
     ]
 
-    result = subprocess.run(
-        command,
-        cwd=working_directory,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_command(command, cwd=working_directory)
 
     if result.returncode != 0:
         raise RuntimeError(
