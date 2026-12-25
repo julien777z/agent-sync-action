@@ -59,10 +59,12 @@ class TestReconciliation:
             agents_dir(workspace) / "skills/review/SKILL.md",
             SkillFrontMatterFactory.build(name="review"),
         )
+
         materialize_rule(
             agents_dir(workspace) / "rules/python.md",
             RuleFrontMatterFactory.build(always_apply=False),
         )
+
         materialize_rule(
             agents_dir(workspace) / "rules/typescript.md",
             RuleFrontMatterFactory.build(starlark="allow_rule()"),
@@ -173,6 +175,7 @@ class TestReconciliation:
             artifact=ArtifactKind.SETTING,
             harness=Harness.CLAUDE_CODE,
         )
+
         plan = build_plan(workspace, Manifest(outputs=[output]))
 
         assert plan.changes
@@ -339,6 +342,7 @@ class TestReconciliation:
             agents_dir(workspace) / "rules/sample.md",
             RuleFrontMatterFactory.build(always_apply=False),
         )
+
         directory = workspace.root / ".claude/rules"
         directory.parent.mkdir(parents=True)
 
@@ -364,6 +368,7 @@ class TestReconciliation:
             agents_dir(workspace) / "rules/sample.md",
             RuleFrontMatterFactory.build(always_apply=False),
         )
+
         external = workspace.root / "external"
         external.mkdir()
         sentinel = external / "sentinel"
@@ -406,6 +411,7 @@ class TestReconciliation:
             workspace.root / ".claude/settings.json",
             workspace.root / ".codex/config.toml",
         ]
+
         for path in stale_settings:
             path.parent.mkdir(exist_ok=True)
             path.write_text("stale\n")

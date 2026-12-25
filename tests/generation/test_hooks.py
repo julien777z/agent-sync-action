@@ -113,6 +113,7 @@ class TestHookGeneration:
                 ],
             },
         }
+
         assert not (generated / ".claude/hooks/hooks.json").exists()
         assert not (generated / ".codex/hooks/hooks.json").exists()
 
@@ -127,6 +128,7 @@ class TestHookGeneration:
             assert (target.parent / "helpers.py").read_bytes() == (
                 canonical.parent / "session/helpers.py"
             ).read_bytes()
+
             assert not (target.parent / "__pycache__").exists()
 
         command = codex["hooks"][event][0]["hooks"][0]["command"]

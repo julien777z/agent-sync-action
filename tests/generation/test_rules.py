@@ -65,6 +65,7 @@ class TestRuleGeneration:
         assert outputs[0].content.startswith(
             f"# {GENERATED_FILE_NOTICE}\n" "# Source: .agents/rules/git.md\n"
         )
+
         assert 'allow_rule(prefix_rule = ["git", "status"])' in outputs[0].content
         shared_outputs = generate_instructions(context)
 
@@ -103,6 +104,7 @@ class TestRuleGeneration:
             metadata, body = parse_markdown(
                 outputs[0].content, FrontMatterValues, str(outputs[0].target_path)
             )
+
             assert metadata.root.get(scope_key, []) == patterns
             assert other_key not in metadata.root
             assert metadata.root["alwaysApply"] is False

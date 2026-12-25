@@ -161,6 +161,7 @@ class TestSettingsGeneration:
                 ]
             },
         )
+
         mirror_harnesses(workspace, dry_run=False)
 
         codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
@@ -183,6 +184,7 @@ class TestSettingsGeneration:
         materialize_permissions(
             workspace, {"allow": [SkillScriptCommandFactory.build(interpreter=[]).model_dump()]}
         )
+
         mirror_harnesses(workspace, dry_run=False)
 
         assert claude_rules(workspace) == [f"Bash({CLAUDE_SCRIPT})", f"Bash({CLAUDE_SCRIPT} *)"]

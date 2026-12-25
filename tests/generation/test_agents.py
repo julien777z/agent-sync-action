@@ -28,6 +28,7 @@ class TestAgentGeneration:
             *generate_agents(context, Harness.CLAUDE_CODE),
             *generate_agents(context, Harness.CURSOR),
         ]
+
         files = {output.harness: output.content for output in outputs if isinstance(output, GeneratedFile)}
 
         assert "model: override" in files[Harness.CLAUDE_CODE]

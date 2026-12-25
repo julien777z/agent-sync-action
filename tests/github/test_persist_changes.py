@@ -204,4 +204,5 @@ class TestPersistChanges:
         assert [
             pull_request["state"] for pull_request in json.loads(github_pull_requests.read_text())
         ] == expected_states
+
         assert remote_log(racing_sync_checkout, "%s", "agent-sync/main")[0] == SYNC_COMMIT_MESSAGE

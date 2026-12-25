@@ -167,6 +167,7 @@ class TestInstaller:
         original = target.read_text().replace(
             f"description: '{metadata.description}'", f"description: {metadata.description}"
         )
+
         target.write_text(original)
         (tmp_path / "SKILL.md").symlink_to(target)
 

@@ -25,9 +25,11 @@ class TestInstructions:
         (rules / "scoped.md").write_text(
             "---\ndescription: Work on Python.\npaths: '**/*.py'\nalwaysApply: false\n---\n\nScoped text.\n"
         )
+
         (rules / "topic.md").write_text(
             "---\ndescription: working on deployments\nalwaysApply: false\n---\n\nTopic text.\n"
         )
+
         (agents_dir(workspace) / "project.md").write_text("---\ndescription: project\n---\n\nProject text.\n")
         settings_dir(workspace).mkdir()
         settings_path = settings_dir(workspace) / "codex.json"
@@ -160,12 +162,14 @@ class TestInstructions:
             tomllib.loads((workspace.root / ".codex/config.toml").read_text())["project_doc_max_bytes"]
             != 1234
         )
+
         project.unlink()
         mirror_harnesses(workspace, dry_run=False)
         assert (
             tomllib.loads((workspace.root / ".codex/config.toml").read_text())["project_doc_max_bytes"]
             == 1234
         )
+
         assert settings_path.read_text() == '{"project_doc_max_bytes":1234}'
 
     def test_pointers_use_configured_source_directory(self, workspace: Workspace) -> None:

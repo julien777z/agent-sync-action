@@ -65,6 +65,7 @@ class TestHookSources:
             workspace.root / ".codex/hooks.json",
             workspace.root / ".claude/settings.json",
         ]
+
         original = {target: target.read_bytes() for target in targets}
 
         for relative_path, content in changed_files.items():
@@ -101,6 +102,7 @@ class TestHookSources:
             if path_form == "absolute"
             else f"$(git rev-parse --show-toplevel)/{relative}" if path_form == "git-root" else relative
         )
+
         config = HooksConfigFactory.build()
         command = f'python3 "{reference}"'
         config.hooks["SessionStart"][0].hooks[0].command = command

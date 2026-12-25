@@ -26,6 +26,7 @@ class TestExternalDirectories:
             agents_dir(workspace) / "external_resources.json",
             ResourcesRegistry(resources=[resource]),
         )
+
         source_files = {"guide.md": "# Guide\n", "nested/example.txt": "example\n"}
 
         stub_external_directory_upstream(monkeypatch, resource, source_files, root_license="Sample license\n")
@@ -72,6 +73,7 @@ class TestExternalDirectories:
             agents_dir(workspace) / "external_resources.json",
             ResourcesRegistry(resources=[resource]),
         )
+
         destination = agents_dir(workspace) / "resources" / resource.name
         destination.mkdir(parents=True)
         (destination / "notes.md").write_text("local", encoding="utf-8")
@@ -101,6 +103,7 @@ class TestExternalDirectories:
             )
             + "\n"
         )
+
         outside_marker = tmp_path / "matching-source.json"
         outside_marker.write_text(marker_content, encoding="utf-8")
         marker = destination / SOURCE_MARKER
@@ -164,6 +167,7 @@ class TestExternalDirectories:
             agents_dir(workspace) / "external_resources.json",
             ResourcesRegistry(resources=[resource]),
         )
+
         outside = tmp_path / "outside"
         outside.mkdir()
         link = agents_dir(workspace) / linked

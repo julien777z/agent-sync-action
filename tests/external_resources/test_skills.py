@@ -315,6 +315,7 @@ class TestExternalSkills:
             dry_run=False,
             config=ActionConfig(),
         )
+
         refreshed = skill_document.read_text()
         assert "short_description: Find and fix a stuck job.\n" in refreshed
         assert "Content." in refreshed
@@ -339,6 +340,7 @@ class TestExternalSkills:
                 metadata={"source": f"https://github.com/{vendored_skill.repo}"},
             ),
         )
+
         original = skill_document.read_text()
 
         with pytest.raises(AgentSyncError, match="Skill summary origin is unknown"):
@@ -418,6 +420,7 @@ class TestExternalSkills:
                 metadata={"source": f"https://github.com/{vendored_skill.repo}"},
             ),
         )
+
         original = current.read_text()
         destination = skills_dir / "review" / vendored_skill.local_name
         destination.mkdir(parents=True)
