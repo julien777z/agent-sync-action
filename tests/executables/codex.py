@@ -60,8 +60,16 @@ if __name__ == "__main__":
         result: dict[str, object] = {}
         print(json.dumps({"method": "configWarning", "params": {}}), flush=True)
 
-        if behavior == "unresponsive":
-            time.sleep(60)
+        match behavior:
+            case "unresponsive":
+                time.sleep(60)
+            case "exits":
+                sys.exit("Codex stopped")
+            case "rejects":
+                print(json.dumps({"id": request["id"], "error": {"message": "Unsupported"}}), flush=True)
+                continue
+            case _:
+                pass
 
         if request["method"] == "hooks/list":
             result["data"] = [
