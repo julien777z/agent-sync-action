@@ -265,8 +265,8 @@ class TestReconciliation:
         abandoned.parent.mkdir(parents=True, exist_ok=True)
         abandoned.write_text("left behind\n")
 
-        neighbour = abandoned.with_name("mine.txt")
-        neighbour.write_text("Written by a person.\n")
+        neighbor = abandoned.with_name("mine.txt")
+        neighbor.write_text("Written by a person.\n")
 
         plan = build_plan(
             workspace,
@@ -274,8 +274,8 @@ class TestReconciliation:
         )
 
         assert abandoned in plan.stale_paths
-        assert neighbour not in plan.stale_paths
-        assert not any(stale_path in neighbour.parents for stale_path in plan.stale_paths)
+        assert neighbor not in plan.stale_paths
+        assert not any(stale_path in neighbor.parents for stale_path in plan.stale_paths)
 
     def test_relocation_removes_emptied_harness_roots(self, workspace: Workspace) -> None:
         """Test that harness roots holding only relocated outputs do not stay behind."""

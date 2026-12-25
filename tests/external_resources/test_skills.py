@@ -542,7 +542,7 @@ class TestExternalSkills:
 
         stub_skill_upstream(monkeypatch)
         skills_dir = agents_dir(workspace) / "skills"
-        for name in ("local-skill", "neighbour"):
+        for name in ("local-skill", "neighbor"):
             materialize_skill(
                 skills_dir / "review" / name / "SKILL.md",
                 SkillFrontMatterFactory.build(
@@ -559,7 +559,7 @@ class TestExternalSkills:
 
         assert (skills_dir / "local-skill/SKILL.md").exists()
         assert not (skills_dir / "review/local-skill").exists()
-        assert (skills_dir / "review/neighbour/SKILL.md").exists()
+        assert (skills_dir / "review/neighbor/SKILL.md").exists()
 
     def test_dry_run_reports_a_pending_move_without_moving(
         self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace, vendored_skill: ExternalSkill

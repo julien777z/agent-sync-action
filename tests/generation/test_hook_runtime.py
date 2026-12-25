@@ -57,6 +57,13 @@ CAPABILITIES: Final[dict[HookEvent, HarnessAdapter[list[str]]]] = {
     "Stop": HarnessAdapter(claude=["block"], cursor=["block"], codex=["block"]),
 }
 
+PROMPT_FAILURE: Final[str] = "The configured UserPromptSubmit hook could not run."
+DENIED_PROMPT: Final[HarnessAdapter[dict[str, object]]] = HarnessAdapter(
+    claude={"decision": "block", "reason": PROMPT_FAILURE},
+    cursor={"continue": False, "user_message": PROMPT_FAILURE},
+    codex={"decision": "block", "reason": PROMPT_FAILURE},
+)
+
 
 class TestHookRuntime:
     """Test that the shared protocol is translated for each harness."""
@@ -293,11 +300,18 @@ class TestHookRuntime:
         assert json.loads(result.stdout) == expected
 
     @pytest.mark.parametrize("harness", list(Harness))
-    def test_failed_handler_blocks_tool(self, harness: Harness) -> None:
-        """Test that a handler that exits with an error denies the pending tool."""
+    @pytest.mark.parametrize(
+        ("event", "expected"),
+        [("PreToolUse", DENIED_TOOL), ("UserPromptSubmit", DENIED_PROMPT)],
+        ids=["tool", "prompt"],
+    )
+    def test_failed_handler_blocks_action(
+        self, harness: Harness, event: str, expected: HarnessAdapter[dict[str, object]]
+    ) -> None:
+        """Test that a handler that exits with an error denies the pending tool or prompt."""
 
         result = subprocess.run(
-            shared_hook_command(harness, "PreToolUse", "exit 3"),
+            shared_hook_command(harness, event, "exit 3"),
             shell=True,
             input='{"session_id":"test","conversation_id":"test","tool_name":"Bash"}',
             check=True,
@@ -305,7 +319,7 @@ class TestHookRuntime:
             text=True,
         )
 
-        assert json.loads(result.stdout) == DENIED_TOOL.for_harness(harness)
+        assert json.loads(result.stdout) == expected.for_harness(harness)
 
     @pytest.mark.parametrize("harness", list(Harness))
     def test_failed_session_handler_is_reported(self, harness: Harness) -> None:
