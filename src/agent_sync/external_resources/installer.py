@@ -8,9 +8,9 @@ from typing import Final
 import yaml
 
 from agent_sync.config import ActionConfig
-from agent_sync.document import parse_markdown
-from agent_sync.models.document import SkillFrontMatter
+from agent_sync.document import read_skill_document
 from agent_sync.models.registry import ExternalSkill
+from agent_sync.utils import AgentSyncError
 
 SKILLS_CLI_AGENT: Final[str] = "universal"
 UNQUOTED_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
@@ -42,12 +42,10 @@ def install_skill(
 
     if skill.source_path is not None:
         document = source_root / "SKILL.md"
-        front_matter, _ = parse_markdown(
-            document.read_text(encoding="utf-8"), SkillFrontMatter, str(document)
-        )
+        front_matter, _ = read_skill_document(document)
 
         if front_matter.name != skill.upstream_skill:
-            raise RuntimeError(f"{document} must declare the selected skill {skill.upstream_skill!r}")
+            raise AgentSyncError(f"{document} must declare the selected skill {skill.upstream_skill!r}")
 
     command = [
         "npx",
@@ -72,7 +70,7 @@ def install_skill(
     )
 
     if result.returncode != 0:
-        raise RuntimeError(
+        raise AgentSyncError(
             f"`skills add {skill.repo} --skill {skill.upstream_skill}` failed "
             f"(exit {result.returncode}):\n{result.stdout}\n{result.stderr}"
         )
@@ -151,13 +149,9 @@ def locate_skill_directory(
         return canonical_document.parent
 
     root_document = search_root / "SKILL.md"
-    if root_document in documents:
-        front_matter, _ = parse_markdown(
-            root_document.read_text(encoding="utf-8"), SkillFrontMatter, str(root_document)
-        )
 
-        if front_matter.name == name:
-            return search_root
+    if root_document in documents and read_skill_document(root_document)[0].name == name:
+        return search_root
 
     directory_matches = [document.parent for document in documents if document.parent.name == name]
 
@@ -165,14 +159,7 @@ def locate_skill_directory(
         return directory_matches[0]
 
     metadata_matches = [
-        document.parent
-        for document in documents
-        if parse_markdown(
-            document.read_text(encoding="utf-8"),
-            SkillFrontMatter,
-            str(document),
-        )[0].name
-        == name
+        document.parent for document in documents if read_skill_document(document)[0].name == name
     ]
 
     if len(metadata_matches) == 1:
@@ -181,7 +168,7 @@ def locate_skill_directory(
     if not directory_matches and not metadata_matches and len(documents) == 1:
         return documents[0].parent
 
-    raise RuntimeError(
+    raise AgentSyncError(
         f"Could not locate one skill '{name}' under {search_root} "
         f"(found: {[str(path.parent.relative_to(search_root)) for path in documents]})"
     )

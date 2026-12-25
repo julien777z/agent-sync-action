@@ -1,38 +1,24 @@
-import runpy
-import sys
-
 import pytest
 
-from agent_sync.config import ActionConfig
-from agent_sync.external_resources import sync
+from agent_sync.models.registry import ResourcesRegistry
 from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir, settings_dir
-from tests.factories import run_cli
+from tests.conftest import GitHubUpstream
+from tests.factories import ExternalDirectoryFactory, materialize_registry, run_cli
 
 
 class TestCli:
     """Test that the unified CLI exposes both explicit pipeline operations."""
 
-    def test_mirror_command_returns_clean_after_generation(self, workspace: Workspace) -> None:
-        """Test that the mirror command runs and reaches an idempotent workspace."""
+    def test_output_directory_receives_generated_trees(self, workspace: Workspace) -> None:
+        """Test that generated trees land in the selected output directory, by default the root."""
 
-        arguments = ["mirror-harnesses", "--root", str(workspace.root)]
-
-        assert run_cli(arguments).returncode == 0
-        assert run_cli([*arguments, "--dry-run"]).returncode == 0
-
-    def test_cli_output_directory_overrides_the_environment(
-        self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace
-    ) -> None:
-        """Test that the CLI selects its output directory before the environment default."""
-
-        monkeypatch.setenv("AGENT_SYNC_OUTPUT_DIR", ".generated")
         settings_dir(workspace).mkdir()
         (settings_dir(workspace) / "codex.json").write_text('{"model":"example"}')
         command = ["mirror-harnesses", "--root", str(workspace.root)]
 
         assert run_cli(command).returncode == 0
-        assert (workspace.root / ".generated/.codex/config.toml").exists()
+        assert (workspace.root / ".codex/config.toml").exists()
 
         assert run_cli([*command, "--output-dir", "chosen"]).returncode == 0
         assert (workspace.root / "chosen/.codex/config.toml").exists()
@@ -45,42 +31,30 @@ class TestCli:
         assert result.returncode == 0
 
     def test_vendor_dry_run_updates_are_informational(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        workspace: Workspace,
+        self, workspace: Workspace, github_upstream: GitHubUpstream
     ) -> None:
-        """Test that pending external updates do not fail a dry run."""
+        """Test that pending external updates are reported without failing a dry run or being written."""
 
-        def fake_sync_external_resources(
-            resolved_workspace: Workspace, dry_run: bool, config: ActionConfig
-        ) -> None:
-            """Represent a successful dry run with pending updates."""
-
-            assert resolved_workspace == workspace
-            assert dry_run
-
-        monkeypatch.setattr(sync, "sync_external_resources", fake_sync_external_resources)
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            ["agent-sync", "refresh-external-resources", "--root", str(workspace.root), "--dry-run"],
+        resource = ExternalDirectoryFactory.build(repo=github_upstream.repository, source_path=".")
+        materialize_registry(
+            agents_dir(workspace) / "external_resources.json", ResourcesRegistry(resources=[resource])
         )
 
-        with pytest.raises(SystemExit) as exit_result:
-            runpy.run_module("agent_sync", run_name="__main__")
+        result = run_cli(["refresh-external-resources", "--root", str(workspace.root), "--dry-run"])
 
-        assert exit_result.value.code == 0
+        assert result.returncode == 0
+        assert "would update" in result.stderr
+        assert not (agents_dir(workspace) / "resources").exists()
 
-    def test_dry_run_differences_exit_one(
-        self,
-        workspace: Workspace,
-    ) -> None:
-        """Test that the CLI maps detected differences to exit code one."""
+    def test_dry_run_reports_differences_until_mirrored(self, workspace: Workspace) -> None:
+        """Test that a dry run exits one while outputs differ and zero once they are mirrored."""
 
         (agents_dir(workspace) / "project.md").write_text("# Project\n")
-        result = run_cli(["mirror-harnesses", "--root", str(workspace.root), "--dry-run"])
+        command = ["mirror-harnesses", "--root", str(workspace.root)]
 
-        assert result.returncode == 1
+        assert run_cli([*command, "--dry-run"]).returncode == 1
+        assert run_cli(command).returncode == 0
+        assert run_cli([*command, "--dry-run"]).returncode == 0
 
     def test_escaping_output_directory_exits_two(
         self,
@@ -101,12 +75,15 @@ class TestCli:
 
         assert result.returncode == 2
 
-    def test_invalid_source_returns_exit_code_two(self, workspace: Workspace) -> None:
-        """Test that invalid canonical input is reported with exit code two."""
+    @pytest.mark.parametrize("content", [b"{invalid", b"\xff"], ids=["malformed", "undecodable"])
+    def test_invalid_source_exits_two(self, workspace: Workspace, content: bytes) -> None:
+        """Test that invalid canonical input is reported by path with exit code two."""
 
         settings_dir(workspace).mkdir()
-        (settings_dir(workspace) / "claude.json").write_text("{invalid")
+        source = settings_dir(workspace) / "claude.json"
+        source.write_bytes(content)
 
         result = run_cli(["mirror-harnesses", "--root", str(workspace.root)])
 
         assert result.returncode == 2
+        assert str(source) in result.stderr

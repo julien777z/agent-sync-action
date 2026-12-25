@@ -4,17 +4,16 @@ from pathlib import Path
 from typing import Final
 
 from agent_sync.config import ActionConfig
-from agent_sync.document import parse_markdown, render_front_matter
+from agent_sync.document import read_skill_document, render_front_matter
 from agent_sync.external_resources.github import copy_legal_files, download_snapshot, resolve_revision
 from agent_sync.external_resources.installer import (
     install_skill,
     locate_skill_directory,
     supplement_root_assets,
 )
-from agent_sync.models.document import SkillFrontMatter
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.skill_tree import locate_skill_by_name
-from agent_sync.utils import replace_tree, trees_differ
+from agent_sync.utils import AgentSyncError, replace_tree, trees_differ
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +38,7 @@ def install_upstream_skill(skill: ExternalSkill, working_directory: Path, config
             or not document.is_file()
             or any(path.is_symlink() for path in selected_root.rglob("*"))
         ):
-            raise RuntimeError(f"Skill source must have SKILL.md and contain no links: {skill.source_path}")
+            raise AgentSyncError(f"Skill source must have SKILL.md and contain no links: {skill.source_path}")
 
     install_skill(skill, working_directory, selected_root, config)
 
@@ -62,17 +61,13 @@ def locate_vendored_skill(skill: ExternalSkill, skills_dir: Path) -> Path | None
     """Find where the skill is vendored now, under its local name or the name it is renamed from."""
 
     current = locate_skill_by_name(skills_dir, skill.local_name)
-    previous = (
-        locate_skill_by_name(skills_dir, skill.name)
-        if skill.skill_name_override is not None and skill.name != skill.local_name
-        else None
-    )
+    previous = locate_skill_by_name(skills_dir, skill.name) if skill.name != skill.local_name else None
 
     if current is None:
         return previous
 
-    if previous is not None and previous != current:
-        raise RuntimeError(
+    if previous is not None:
+        raise AgentSyncError(
             f"Both '{skill.name}' and '{skill.local_name}' exist; resolve the old skill before syncing"
         )
 
@@ -83,22 +78,22 @@ def read_local_short_description(skill: ExternalSkill, current: Path) -> str | N
     """Return the vendored copy's summary when it is a local edit to keep across refreshes."""
 
     if current.is_symlink():
-        raise RuntimeError(f"Skill directory is a link, not a managed installation: {current}")
+        raise AgentSyncError(f"Skill directory is a link, not a managed installation: {current}")
 
     document = current / "SKILL.md"
-    front_matter, _ = parse_markdown(document.read_text(encoding="utf-8"), SkillFrontMatter, str(document))
+    front_matter, _ = read_skill_document(document)
     metadata = front_matter.metadata or {}
 
-    if metadata.get("source") != f"https://github.com/{skill.repo}":
-        raise RuntimeError(f"Skill directory is not managed by {skill.repo}: {current}")
+    if metadata.get("source") != skill.source_url:
+        raise AgentSyncError(f"Skill directory is not managed by {skill.repo}: {current}")
 
-    local_summary = (front_matter.model_extra or {}).get("short_description")
+    local_summary = front_matter.short_description
 
-    if not isinstance(local_summary, str):
+    if local_summary is None:
         return None
 
     if UPSTREAM_SHORT_DESCRIPTION_KEY not in metadata and LOCAL_SHORT_DESCRIPTION_KEY not in metadata:
-        raise RuntimeError(
+        raise AgentSyncError(
             f"Skill summary origin is unknown: {document}. "
             f"Set metadata.{LOCAL_SHORT_DESCRIPTION_KEY}: true to keep the local summary, "
             "or remove short_description to use the upstream value."
@@ -116,18 +111,18 @@ def read_local_short_description(skill: ExternalSkill, current: Path) -> str | N
 def move_skill_into_place(installed: Path, destination: Path, current: Path | None, skills_dir: Path) -> None:
     """Replace or move the vendored skill to its declared folder, removing folders it empties."""
 
-    if (destination.exists() or destination.is_symlink()) and current != destination:
-        raise RuntimeError(f"Skill destination already exists: {destination}")
+    if destination.exists(follow_symlinks=False) and current != destination:
+        raise AgentSyncError(f"Skill destination already exists: {destination}")
 
     for parent in destination.parents:
         if parent == skills_dir:
             break
 
         if parent.is_symlink() or (parent / "SKILL.md").exists():
-            raise RuntimeError(f"Skill category is occupied by a skill or link: {parent}")
+            raise AgentSyncError(f"Skill category is occupied by a skill or link: {parent}")
 
     if current is not None and current != destination and current in destination.parents:
-        raise RuntimeError(f"Skill destination is inside its existing directory: {destination}")
+        raise AgentSyncError(f"Skill destination is inside its existing directory: {destination}")
 
     replace_tree(installed, destination, current)
 
@@ -164,21 +159,16 @@ def update_external_skill(
     return changed
 
 
-def normalize_skill_metadata(
-    installed: Path, skill: ExternalSkill, short_description: str | None = None
-) -> None:
+def normalize_skill_metadata(installed: Path, skill: ExternalSkill, short_description: str | None) -> None:
     """Rewrite installed skill metadata for its local canonical directory."""
 
     document = installed / "SKILL.md"
-    content = document.read_text(encoding="utf-8")
-    front_matter, body = parse_markdown(content, SkillFrontMatter, str(document))
+    front_matter, body = read_skill_document(document)
     metadata = dict(front_matter.metadata or {})
-    metadata["source"] = f"https://github.com/{skill.repo}"
+    metadata["source"] = skill.source_url
 
-    upstream_summary = (front_matter.model_extra or {}).get("short_description")
-
-    if isinstance(upstream_summary, str):
-        metadata[UPSTREAM_SHORT_DESCRIPTION_KEY] = upstream_summary
+    if front_matter.short_description is not None:
+        metadata[UPSTREAM_SHORT_DESCRIPTION_KEY] = front_matter.short_description
     else:
         metadata.pop(UPSTREAM_SHORT_DESCRIPTION_KEY, None)
 
@@ -187,9 +177,14 @@ def normalize_skill_metadata(
     else:
         metadata.pop(LOCAL_SHORT_DESCRIPTION_KEY, None)
 
-    local_summary = {} if short_description is None else {"short_description": short_description}
     updated = front_matter.model_copy(
-        update={"name": skill.local_name, "metadata": metadata, **local_summary}
+        update={
+            "name": skill.local_name,
+            "metadata": metadata,
+            "short_description": (
+                front_matter.short_description if short_description is None else short_description
+            ),
+        }
     )
 
     document.write_text(render_front_matter(updated, body), encoding="utf-8")
@@ -197,7 +192,7 @@ def normalize_skill_metadata(
     harness_metadata = installed / "agents"
 
     if harness_metadata.is_symlink():
-        raise RuntimeError(f"Skill harness metadata directory is a link: {harness_metadata}")
+        raise AgentSyncError(f"Skill harness metadata directory is a link: {harness_metadata}")
 
     forbidden_metadata = harness_metadata / "openai.yaml"
 

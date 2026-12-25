@@ -1,7 +1,4 @@
-from typing import Self
-
 from pydantic import (
-    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -19,7 +16,7 @@ class FrontMatterValues(RootModel[dict[str, JsonValue]]):
 class SkillFrontMatter(BaseModel):
     """Validate required canonical skill metadata."""
 
-    model_config = ConfigDict(extra="allow", strict=True, populate_by_name=True)
+    model_config = ConfigDict(extra="allow", strict=True)
 
     name: str
     description: str
@@ -29,6 +26,7 @@ class SkillFrontMatter(BaseModel):
         exclude_if=lambda value: not value,
     )
     metadata: dict[str, JsonValue] | None = None
+    short_description: str | None = None
 
     @field_validator("name", "description")
     @classmethod
@@ -55,21 +53,22 @@ class AgentFrontMatter(BaseModel):
 class RuleFrontMatter(BaseModel):
     """Validate recognized canonical rule metadata."""
 
-    model_config = ConfigDict(extra="allow", strict=True, populate_by_name=True)
+    model_config = ConfigDict(extra="allow", strict=True)
 
     description: str | None = None
-    paths: str | list[str] | None = Field(default=None, validation_alias=AliasChoices("paths", "globs"))
+    paths: str | list[str] | None = None
     always_apply: bool = Field(default=True, alias="alwaysApply")
     starlark: str | None = None
 
-    @model_validator(mode="after")
-    def normalize_scope_alias(self) -> Self:
-        """Keep only canonical scope metadata when both input names are supplied."""
+    @model_validator(mode="before")
+    @classmethod
+    def reject_native_scope_key(cls, values: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        """Reject Cursor's scope key, which would otherwise leave the rule unscoped."""
 
-        if self.model_extra is not None:
-            self.model_extra.pop("globs", None)
+        if "globs" in values:
+            raise ValueError("Scope a rule with 'paths', not 'globs'")
 
-        return self
+        return values
 
     @property
     def scope_patterns(self) -> list[str]:

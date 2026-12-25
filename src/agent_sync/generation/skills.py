@@ -1,10 +1,6 @@
-from typing import Final
-
 from agent_sync.models.generation import GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedLink, GeneratedOutput, Harness
-from agent_sync.workspace import output_root
-
-SKILLS_DIRNAME: Final[str] = "skills"
+from agent_sync.workspace import SKILLS_DIRNAME, output_root
 
 
 def generate_skills(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
@@ -17,7 +13,6 @@ def generate_skills(context: GenerationContext, harness: Harness) -> list[Genera
             target_path=skills_dir / source.slug,
             link_target=source.directory,
             artifact=ArtifactKind.SKILL,
-            source_path=source.path,
             harness=harness,
         )
         for source in context.skills

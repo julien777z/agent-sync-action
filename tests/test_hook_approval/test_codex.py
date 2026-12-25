@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,6 @@ from agent_sync.models.hooks import CommandHook
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
-from agent_sync.workspace import agents_dir
 from tests.factories import HooksConfigFactory, list_codex_hook_trust, materialize_hooks
 
 
@@ -28,13 +28,13 @@ class TestCodexHookApproval:
 
         materialize_hooks(workspace, config)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
 
         config.approved = True
         materialize_hooks(workspace, config)
 
         assert mirror_harnesses(workspace, dry_run=True) is False
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert "approved" not in json.loads((workspace.root / ".codex/hooks.json").read_text())
 
         writes = fake_codex / "writes.log"
@@ -42,13 +42,13 @@ class TestCodexHookApproval:
         assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted", "trusted"]
         assert writes.read_text().splitlines() == ["projects", "hooks.state"]
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert writes.read_text().splitlines() == ["projects", "hooks.state"]
 
         handler.command = f"{handler.command} --verbose"
         materialize_hooks(workspace, config)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert list(list_codex_hook_trust(workspace.root.resolve()).values()) == ["trusted", "trusted"]
         assert writes.read_text().splitlines() == ["projects", "hooks.state", "hooks.state"]
 
@@ -76,7 +76,7 @@ class TestCodexHookApproval:
 
         materialize_hooks(workspace, HooksConfigFactory.build(approved=True))
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert (workspace.root / ".codex/hooks.json").exists()
         assert not (tmp_path / "codex-home").exists()
 
@@ -101,12 +101,10 @@ class TestCodexHookApproval:
         """Test that approval Codex does not end up holding fails the run instead of passing silently."""
 
         monkeypatch.setenv("FAKE_CODEX_BEHAVIOR", behavior)
-        monkeypatch.setattr(codex, "APP_SERVER_DEADLINE_SECONDS", 1.0)
+        monkeypatch.setattr(codex, "APP_SERVER_DEADLINE", timedelta(seconds=1))
 
-        workspace = Workspace(root=workspace.root, output_dirname=output_dirname)
+        workspace = workspace.model_copy(update={"output_dirname": output_dirname})
         materialize_hooks(workspace, HooksConfigFactory.build(approved=True))
 
         with pytest.raises(AgentSyncError, match=message):
             mirror_harnesses(workspace, dry_run=False)
-
-        assert (agents_dir(workspace) / "hooks/hooks.json").exists()

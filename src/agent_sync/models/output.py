@@ -2,9 +2,9 @@ import os
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class Harness(StrEnum):
@@ -59,11 +59,9 @@ class GeneratedFile(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    output_type: Literal["file"] = "file"
     target_path: Path
     content: str
     artifact: ArtifactKind
-    source_path: Path
     harness: Harness | None = None
     executable: bool = False
 
@@ -73,11 +71,9 @@ class GeneratedLink(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    output_type: Literal["link"] = "link"
     target_path: Path
     link_target: Path
     artifact: ArtifactKind
-    source_path: Path
     harness: Harness
 
     @property
@@ -87,7 +83,7 @@ class GeneratedLink(BaseModel):
         return os.path.relpath(self.link_target, self.target_path.parent)
 
 
-GeneratedOutput = Annotated[GeneratedFile | GeneratedLink, Field(discriminator="output_type")]
+type GeneratedOutput = GeneratedFile | GeneratedLink
 
 
 class Manifest(BaseModel):

@@ -12,17 +12,17 @@ class Workspace(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    root: Path = Field(default_factory=Path.cwd)
-    agents_dirname: str = ".agents"
-    output_dirname: str = ""
+    root: Path
+    agents_dirname: str = Field(min_length=1)
+    output_dirname: str
 
-    @field_validator("output_dirname")
+    @field_validator("agents_dirname", "output_dirname")
     @classmethod
-    def validate_output_dirname(cls, value: str) -> str:
-        """Require generated harness trees to stay inside the repository."""
+    def validate_inside_repository(cls, value: str) -> str:
+        """Require the source and output directories to stay inside the repository."""
 
         if escapes_base_directory(Path(value)):
-            raise ValueError("Generated output directory must be a relative path inside the repository")
+            raise ValueError("Directory must be a relative path inside the repository")
 
         return value
 

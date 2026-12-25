@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from shlex import quote
 from typing import Final, Literal
 
 import pytest
@@ -16,7 +17,7 @@ from agent_sync.models.registry import ExternalDirectory, ExternalSkill, Resourc
 from agent_sync.models.workspace import Workspace
 from agent_sync.workspace import agents_dir
 
-ROOT_LEVEL_SKILL: ExternalSkill = ExternalSkill(
+VENDORED_SKILL: Final[ExternalSkill] = ExternalSkill(
     kind="skill",
     name="local-skill",
     repo="example/repository",
@@ -24,128 +25,38 @@ ROOT_LEVEL_SKILL: ExternalSkill = ExternalSkill(
     update_on_sync=True,
 )
 
-
-FAKE_CODEX: Final[str] = """#!{interpreter}
-import hashlib
-import json
-import os
-import sys
-import time
-from pathlib import Path
-
-home = Path(os.environ["CODEX_HOME"])
-
-if not home.is_dir():
-    sys.exit(f"CODEX_HOME points to {{home}}, but that path does not exist")
-
-behavior = os.environ.get("FAKE_CODEX_BEHAVIOR", "complete")
-state_path = home / "config.json"
-state = json.loads(state_path.read_text()) if state_path.exists() else {{"projects": {{}}, "hooks": {{"state": {{}}}}}}
+PINNED_REVISION: Final[str] = "a" * 40
 
 
-def listed_hooks(cwd):
-    registration = Path(cwd) / ".codex/hooks.json"
+def install_executable(path: Path, double: str) -> None:
+    """Install one of the checked-in program doubles, run by the interpreter running the tests."""
 
-    if state["projects"].get(cwd, {{}}).get("trust_level") != "trusted" or not registration.exists():
-        return []
-
-    hooks = []
-
-    for event, groups in json.loads(registration.read_text())["hooks"].items():
-        for group_index, group in enumerate(groups):
-            for handler_index, handler in enumerate(group["hooks"]):
-                key = f"{{registration}}:{{event}}:{{group_index}}:{{handler_index}}"
-                current_hash = "sha256:" + hashlib.sha256(json.dumps([event, handler]).encode()).hexdigest()
-                trusted = state["hooks"]["state"].get(key, {{}}).get("trusted_hash") == current_hash
-                hooks.append(
-                    {{
-                        "key": key,
-                        "eventName": event,
-                        "sourcePath": str(registration),
-                        "currentHash": current_hash,
-                        "trustStatus": "trusted" if trusted else "untrusted",
-                    }}
-                )
-
-    return hooks
+    script = Path(__file__).parent / "executables" / double
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(script))} "$@"\n')
+    path.chmod(0o755)
 
 
-for line in sys.stdin:
-    request = json.loads(line)
-    print(json.dumps({{"method": "configWarning", "params": {{}}}}), flush=True)
+def commit_files(repository: Path, files: dict[str, str], message: str) -> str:
+    """Write files into a repository, commit its whole tree and return the revision."""
 
-    if behavior == "unresponsive":
-        time.sleep(60)
+    materialize_tree(repository, files)
+    subprocess.run(["git", "add", "--all"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", message], cwd=repository, check=True)
 
-    if request["method"] == "hooks/list":
-        result = {{"data": [{{"cwd": cwd, "hooks": listed_hooks(cwd)}} for cwd in request["params"]["cwds"]]}}
-    elif request["method"] == "config/batchWrite":
-        with (home / "writes.log").open("a") as writes:
-            writes.writelines(f"{{edit['keyPath']}}\\n" for edit in request["params"]["edits"])
-
-        for edit in request["params"]["edits"]:
-            if edit["keyPath"] == "hooks.state" and behavior == "forgets-approval":
-                continue
-
-            target = state
-
-            for part in edit["keyPath"].split("."):
-                target = target.setdefault(part, {{}})
-
-            target.update(edit["value"])
-
-        state_path.write_text(json.dumps(state))
-        result = {{"status": "ok"}}
-    else:
-        result = {{}}
-
-    print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
-"""
-
-FAKE_GH: Final[str] = """#!{interpreter}
-import json
-import sys
-from pathlib import Path
-
-pull_requests_path = Path({pull_requests!r})
-pull_requests = json.loads(pull_requests_path.read_text())
-arguments = sys.argv[1:]
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository, text=True).strip()
 
 
-def option(name):
-    return arguments[arguments.index(name) + 1]
+def resolve_pinned_revision(repository: str) -> str:
+    """Return the one revision the synthetic upstreams serve."""
 
-
-if arguments[:2] == ["pr", "list"]:
-    fields = option("--json").split(",")
-    matching = [
-        {{field: pull_request[field] for field in fields}}
-        for pull_request in pull_requests
-        if pull_request["head"] == option("--head")
-        and pull_request["base"] == option("--base")
-        and pull_request["state"] == option("--state")
-    ]
-    print(json.dumps(matching))
-elif arguments[:2] == ["pr", "create"]:
-    pull_requests.append(
-        {{
-            "number": len(pull_requests) + 1,
-            "head": option("--head"),
-            "base": option("--base"),
-            "state": "open",
-            "isCrossRepository": False,
-        }}
-    )
-    pull_requests_path.write_text(json.dumps(pull_requests))
-else:
-    sys.exit(f"Unexpected gh call: {{arguments}}")
-"""
+    return PINNED_REVISION
 
 
 def stub_skill_upstream(
     monkeypatch: pytest.MonkeyPatch,
     upstream_document: str | None = None,
-    root_license: str | None = None,
+    root_files: dict[str, str] | None = None,
     installed_license: str | None = None,
     installed_license_kind: Literal["file", "link", "directory"] = "file",
     nested_skill: bool = False,
@@ -155,21 +66,16 @@ def stub_skill_upstream(
     if upstream_document is None:
         upstream_document = "---\nname: upstream-skill\ndescription: A skill.\n---\n\nContent.\n"
 
-    def fake_resolve(repository: str) -> str:
-        """Return a stable synthetic revision."""
-
-        return "a" * 40
-
     def fake_download(repository: str, revision: str, destination: Path) -> Path:
         """Create an upstream skill document at the selected source location."""
 
+        assert revision == PINNED_REVISION
+
         source_root = destination / "repository"
-        source_root.mkdir(parents=True)
         source_skill = source_root / "upstream-skill" if nested_skill else source_root
-        source_skill.mkdir(parents=True, exist_ok=True)
+        source_skill.mkdir(parents=True)
         (source_skill / "SKILL.md").write_text(upstream_document)
-        if root_license is not None:
-            (source_root / "LICENSE").write_text(root_license)
+        materialize_tree(source_root, root_files or {})
 
         return source_root
 
@@ -184,6 +90,7 @@ def stub_skill_upstream(
         installed = working_directory / ".staging/skills" / installed_skill.name
         installed.mkdir(parents=True)
         (installed / "SKILL.md").write_text(upstream_document)
+
         if installed_license is not None:
             if installed_license_kind == "link":
                 (installed / "asset.txt").write_text(installed_license)
@@ -193,7 +100,7 @@ def stub_skill_upstream(
             else:
                 (installed / "LICENSE").write_text(installed_license)
 
-    monkeypatch.setattr(skills, "resolve_revision", fake_resolve)
+    monkeypatch.setattr(skills, "resolve_revision", resolve_pinned_revision)
     monkeypatch.setattr(skills, "download_snapshot", fake_download)
     monkeypatch.setattr(skills, "install_skill", fake_install)
 
@@ -208,13 +115,10 @@ def stub_external_directory_upstream(
 ) -> None:
     """Serve a synthetic upstream reference directory from an immutable snapshot."""
 
-    def fake_resolve(repository: str) -> str:
-        """Return a stable synthetic revision."""
-
-        return "a" * 40
-
     def fake_download(repository: str, revision: str, destination: Path) -> Path:
         """Materialize the selected directory in a synthetic snapshot."""
+
+        assert revision == PINNED_REVISION
 
         root = destination / "repository"
         materialize_tree(root / (snapshot_path or resource.source_path), files)
@@ -229,7 +133,7 @@ def stub_external_directory_upstream(
 
         return root
 
-    monkeypatch.setattr(directories, "resolve_revision", fake_resolve)
+    monkeypatch.setattr(directories, "resolve_revision", resolve_pinned_revision)
     monkeypatch.setattr(directories, "download_snapshot", fake_download)
 
 
@@ -237,16 +141,20 @@ class SkillFrontMatterFactory(ModelFactory[SkillFrontMatter]):
     """Build valid canonical skill metadata."""
 
     __model__ = SkillFrontMatter
+    __by_name__ = True
 
     name = "sample-skill"
     description = "Does a thing."
     disable_model_invocation = False
+    metadata = None
+    short_description = None
 
 
 class RuleFrontMatterFactory(ModelFactory[RuleFrontMatter]):
     """Build canonical rule metadata with deterministic defaults."""
 
     __model__ = RuleFrontMatter
+    __by_name__ = True
 
     description = "A rule."
     paths = None
@@ -260,6 +168,7 @@ class HooksConfigFactory(ModelFactory[HooksConfig]):
     __model__ = HooksConfig
 
     description = "Workspace initialization"
+    approved = False
 
     @classmethod
     def hooks(cls) -> dict[str, list[HookMatcher]]:
@@ -278,6 +187,15 @@ class HooksConfigFactory(ModelFactory[HooksConfig]):
                 )
             ]
         }
+
+
+def create_hook_registration(command: str) -> str:
+    """Write the shared registration document that runs one command at session start."""
+
+    config = HooksConfigFactory.build()
+    config.hooks["SessionStart"][0].hooks[0].command = command
+
+    return config.model_dump_json(exclude_none=True)
 
 
 def materialize_hooks(workspace: Workspace, config: HooksConfig) -> None:
@@ -312,7 +230,7 @@ class ExternalSkillFactory(ModelFactory[ExternalSkill]):
     update_on_sync = True
 
 
-class ExternalResourceFactory(ModelFactory[ExternalDirectory]):
+class ExternalDirectoryFactory(ModelFactory[ExternalDirectory]):
     """Build valid external-reference registrations."""
 
     __model__ = ExternalDirectory
@@ -322,20 +240,6 @@ class ExternalResourceFactory(ModelFactory[ExternalDirectory]):
     repo = "example/reference"
     source_path = "guides"
     update_on_sync = True
-
-
-class ResourcesRegistryFactory(ModelFactory[ResourcesRegistry]):
-    """Build deterministic external-reference registries."""
-
-    __model__ = ResourcesRegistry
-
-    version = 1
-
-    @classmethod
-    def resources(cls) -> list[ExternalSkill | ExternalDirectory]:
-        """Default to an empty external-resource registry."""
-
-        return []
 
 
 def materialize_skill(
@@ -420,17 +324,17 @@ def materialize_tree(base: Path, files: dict[str, str]) -> None:
         target.write_text(content, encoding="utf-8")
 
 
-def materialize_every_source_kind(workspace: Workspace, explicit_invocation: bool = False) -> None:
+def materialize_every_source_kind(workspace: Workspace) -> None:
     """Write one canonical source of every kind a harness tree mirrors."""
 
     materialize_rule(
         agents_dir(workspace) / "rules/sample.md",
-        RuleFrontMatterFactory.build(name="sample", always_apply=False),
+        RuleFrontMatterFactory.build(always_apply=False),
     )
 
     materialize_hooks(workspace, HooksConfigFactory.build())
 
     materialize_skill(
         agents_dir(workspace) / "skills/sample/SKILL.md",
-        SkillFrontMatterFactory.build(name="sample", disable_model_invocation=explicit_invocation),
+        SkillFrontMatterFactory.build(name="sample"),
     )

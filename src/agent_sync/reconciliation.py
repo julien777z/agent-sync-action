@@ -6,9 +6,9 @@ from typing import Final
 
 from agent_sync.generation.notice import has_generated_notice
 from agent_sync.generation.registry import (
-    ARTIFACT_REGISTRY,
     generate_manifest,
     owned_harness_directories,
+    owned_harness_files,
 )
 from agent_sync.generation.sources import load_generation_context
 from agent_sync.hook_approval.registry import approve_hooks
@@ -17,7 +17,6 @@ from agent_sync.models.output import (
     GeneratedFile,
     GeneratedLink,
     GeneratedOutput,
-    Harness,
     Manifest,
     ReconciliationPlan,
 )
@@ -26,11 +25,11 @@ from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import (
     agents_dir,
     delete_path,
-    find_parent_blockers,
+    find_parent_blocker,
     is_relocated,
     output_root,
     read_link,
-    read_optional_text,
+    read_output_text,
     replace_link,
     replace_text,
 )
@@ -87,7 +86,7 @@ def build_plan(workspace: Workspace, manifest: Manifest) -> ReconciliationPlan:
     changes: list[Change] = []
 
     for output in manifest.outputs:
-        change = compare_output(workspace, output)
+        change = compare_output(output)
 
         if change is not None:
             changes.append(change)
@@ -97,10 +96,7 @@ def build_plan(workspace: Workspace, manifest: Manifest) -> ReconciliationPlan:
     return ReconciliationPlan(changes=changes, stale_paths=stale_paths)
 
 
-def compare_output(
-    workspace: Workspace,
-    output: GeneratedOutput,
-) -> Change | None:
+def compare_output(output: GeneratedOutput) -> Change | None:
     """Return a change when one generated output differs from disk."""
 
     if isinstance(output, GeneratedLink):
@@ -111,7 +107,7 @@ def compare_output(
     if output.target_path.is_symlink() or output.target_path.is_dir():
         return Change(output=output, existing=None)
 
-    existing = read_optional_text(output.target_path)
+    existing = read_output_text(output.target_path)
     executable_matches = (
         not output.target_path.exists()
         or bool(output.target_path.stat().st_mode & 0o111) == output.executable
@@ -147,7 +143,7 @@ def find_abandoned_outputs(workspace: Workspace, manifest: Manifest) -> set[Path
     abandoned = {
         path
         for path in relocated
-        if not find_parent_blockers(workspace, path) and (path.is_symlink() or path.exists())
+        if find_parent_blocker(workspace, path) is None and path.exists(follow_symlinks=False)
     }
 
     for harness in {output.harness for output in manifest.outputs if output.harness is not None}:
@@ -167,7 +163,7 @@ def find_stale_instructions(workspace: Workspace, expected: set[Path]) -> set[Pa
     if instructions in expected or instructions.is_symlink():
         return set()
 
-    content = read_optional_text(instructions)
+    content = read_output_text(instructions)
 
     return {instructions} if content and has_generated_notice(content) else set()
 
@@ -209,10 +205,8 @@ def find_stale_owned_files(workspace: Workspace, expected: set[Path]) -> set[Pat
 
     return {
         path
-        for registration in ARTIFACT_REGISTRY.values()
-        for harness in Harness
-        for filename in registration.owned_files.for_harness(harness)
-        if ((path := harness.root(output_root(workspace)) / filename).exists() or path.is_symlink())
+        for harness, filename in owned_harness_files()
+        if (path := harness.root(output_root(workspace)) / filename).exists(follow_symlinks=False)
         and path not in expected
     }
 
@@ -224,7 +218,7 @@ def find_stale_paths(workspace: Workspace, manifest: Manifest) -> list[Path]:
     blockers = {
         blocker
         for output in manifest.outputs
-        for blocker in find_parent_blockers(workspace, output.target_path)
+        if (blocker := find_parent_blocker(workspace, output.target_path)) is not None
     }
 
     owned_entries = {

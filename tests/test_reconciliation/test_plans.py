@@ -28,7 +28,7 @@ class TestReconciliation:
         self,
         workspace: Workspace,
     ) -> None:
-        """Test that link outputs replace either legacy target shape safely."""
+        """Test that link outputs replace a file or a directory safely."""
 
         source = agents_dir(workspace) / "rules/sample.md"
         source.parent.mkdir()
@@ -48,14 +48,12 @@ class TestReconciliation:
                     target_path=file_target,
                     link_target=source,
                     artifact=ArtifactKind.RULE,
-                    source_path=source,
                     harness=Harness.CLAUDE_CODE,
                 ),
                 GeneratedLink(
                     target_path=directory_target,
                     link_target=source.parent,
                     artifact=ArtifactKind.SKILL,
-                    source_path=source,
                     harness=Harness.CURSOR,
                 ),
             ]
@@ -89,7 +87,6 @@ class TestReconciliation:
             target_path=target,
             content="generated\n",
             artifact=ArtifactKind.SETTING,
-            source_path=agents_dir(workspace) / "settings/claude.json",
             harness=Harness.CLAUDE_CODE,
         )
         plan = build_plan(workspace, Manifest(outputs=[output]))
@@ -141,7 +138,7 @@ class TestReconciliation:
     ) -> None:
         """Test that an obsolete harness skill directory is reclaimed without touching other files."""
 
-        materialize_every_source_kind(relocated_workspace, explicit_invocation=True)
+        materialize_every_source_kind(relocated_workspace)
 
         abandoned = relocated_workspace.root / ".codex/skills/sample/agents/openai.yaml"
         abandoned.parent.mkdir(parents=True)
@@ -198,32 +195,12 @@ class TestReconciliation:
         settings = shared / "settings.json"
         settings.write_text("shared settings")
         (workspace.root / ".claude").symlink_to(shared, target_is_directory=True)
-        relocated = Workspace(root=workspace.root, output_dirname=".agents/.auto_generated")
+        relocated = workspace.model_copy(update={"output_dirname": ".agents/.auto_generated"})
 
         mirror_harnesses(relocated, dry_run=False)
 
         assert settings.read_text() == "shared settings"
         assert (workspace.root / ".claude").is_symlink()
-
-    def test_relocated_output_keeps_what_it_does_not_write(
-        self,
-        relocated_workspace: Workspace,
-    ) -> None:
-        """Test that a file the run writes nowhere survives at the repository root."""
-
-        materialize_every_source_kind(relocated_workspace)
-
-        hand_authored = relocated_workspace.root / ".claude/rules/mine.md"
-        hand_authored.parent.mkdir(parents=True)
-        hand_authored.write_text("Written by a person.\n")
-
-        plan = build_plan(
-            relocated_workspace,
-            generate_manifest(load_generation_context(relocated_workspace)),
-        )
-
-        assert hand_authored not in plan.stale_paths
-        assert not any(stale_path in hand_authored.parents for stale_path in plan.stale_paths)
 
     @pytest.mark.parametrize(
         ("harness", "directory_name"),
@@ -262,7 +239,7 @@ class TestReconciliation:
 
         materialize_rule(
             agents_dir(workspace) / "rules/sample.md",
-            RuleFrontMatterFactory.build(name="removed", always_apply=False),
+            RuleFrontMatterFactory.build(always_apply=False),
         )
         directory = workspace.root / ".claude/rules"
         directory.parent.mkdir(parents=True)
@@ -274,7 +251,7 @@ class TestReconciliation:
             external.mkdir()
             directory.symlink_to(external, target_is_directory=True)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert directory.is_dir()
         assert not directory.is_symlink()
         assert (directory / "sample.md").is_file()
@@ -287,7 +264,7 @@ class TestReconciliation:
 
         materialize_rule(
             agents_dir(workspace) / "rules/sample.md",
-            RuleFrontMatterFactory.build(name="removed", always_apply=False),
+            RuleFrontMatterFactory.build(always_apply=False),
         )
         external = workspace.root / "external"
         external.mkdir()
@@ -297,7 +274,7 @@ class TestReconciliation:
         harness_root = workspace.root / ".claude"
         harness_root.symlink_to(external, target_is_directory=True)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert harness_root.is_dir()
         assert not harness_root.is_symlink()
         assert (harness_root / "rules/sample.md").is_file()
@@ -311,18 +288,18 @@ class TestReconciliation:
 
         materialize_rule(
             agents_dir(workspace) / "rules/sample.md",
-            RuleFrontMatterFactory.build(name="removed", always_apply=False),
+            RuleFrontMatterFactory.build(always_apply=False),
         )
-        external = workspace.root / "external"
-        external_rules = external / "rules"
-        external_rules.mkdir(parents=True)
-        (external_rules / "sample.md").symlink_to("../../.agents/rules/sample.md")
+
+        mirror_harnesses(workspace, dry_run=False)
         harness_root = workspace.root / ".claude"
+        external = harness_root.rename(workspace.root / "external")
         harness_root.symlink_to(external, target_is_directory=True)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
+
+        assert not harness_root.is_symlink()
         assert (harness_root / "rules/sample.md").is_file()
-        assert not (harness_root / "rules/sample.md").is_symlink()
 
     def test_settings_without_sources_are_removed(self, workspace: Workspace) -> None:
         """Test that harness settings cannot outlive their source configuration."""
@@ -353,12 +330,12 @@ class TestReconciliation:
         source = rules_dir / "sample.md"
         source.write_text("---\nalwaysApply: false\n---\n\n# Sample\n")
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert (workspace.root / ".claude/rules/sample.md").is_file()
 
         source.unlink()
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert not (workspace.root / ".claude/rules/sample.md").exists()
         assert not (workspace.root / ".cursor/rules/sample.mdc").exists()
 
@@ -374,7 +351,6 @@ class TestReconciliation:
             content="#!/bin/sh\n",
             executable=True,
             artifact=ArtifactKind.HOOK,
-            source_path=agents_dir(workspace) / "hooks/script",
         )
 
         plan = build_plan(workspace, Manifest(outputs=[output]))

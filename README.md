@@ -36,7 +36,7 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: julien777z/agent-sync-action@v0
 ```
 
@@ -59,7 +59,7 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: julien777z/agent-sync-action@v0
         with:
           refresh-external-resources: true
@@ -124,7 +124,7 @@ linked folders is an error.
 |---|---|---|
 | `github-token` | `${{ github.token }}` | Token used to commit, push, or open a pull request. |
 | `refresh-external-resources` | `false` | Update registered external skills and resources before mirroring. |
-| `skills-cli-version` | `1.5.13` | Version of the skills CLI used to update external skills. |
+| `skills-cli-version` | *(tested version)* | Version of the skills CLI used to update external skills, when you need a different one. |
 | `mode` | `commit` | Persist changes with `commit` or `pull-request`. |
 | `agents-dir` | `.agents` | Agent configuration source directory. |
 | `output-dir` | *(root)* | Directory holding the generated harness trees. |
@@ -144,6 +144,9 @@ into each user's own configuration. Global guidance and always-on rules then mov
 directory too, as Claude Code and Cursor rules and as `.codex/AGENTS.md`, so a session with them
 installed does not load them twice. The root `AGENTS.md` keeps the project guidance and scoped rule
 pointers, and the workflow commits it alongside `.agents/`.
+
+The workflow fails, naming the files, when `.gitignore` excludes a generated or vendored file it has
+to commit.
 
 ### Root Instructions
 
@@ -258,7 +261,8 @@ fails before generated files change, including in dry runs.
 
 Commands must reference an existing canonical file using its repository-relative path, absolute
 path, or the quoted Git-root form shown above. Dynamic path variables and indirect launcher names
-cannot establish registration coverage. Commands and matchers are emitted without rewriting.
+cannot establish registration coverage. Matchers are emitted unchanged, and so are commands that use
+neither `{{harness}}` nor the shared protocol, both described below.
 
 A hook folder can contain its entrypoint, imported modules and resources:
 
@@ -432,8 +436,8 @@ For example, this installs the
   The upstream skill still comes from `skill` (or `name` when `skill` is omitted). A refresh
   moves an existing vendored skill from `name` to `skill_name_override`.
 - `update_on_sync`: required. Set this to `true` to install the skill whenever external
-  resources refresh: when `refresh-external-resources` is `true`, on a scheduled workflow run, or
-  after a push changes `.agents/external_resources.json`.
+  resources refresh: when `refresh-external-resources` is `true`, or after a push changes
+  `.agents/external_resources.json`.
 
 ### Category Folders
 
@@ -452,17 +456,21 @@ same skill as `.agents/skills/frontend/react-best-practices`:
 ```
 
 Installed skills record their source URL and keep the upstream license files from the same revision.
+A source repository holding a symlink that points outside itself is refused.
 
 ## Local Development
 
 ```bash
-poetry install --extras dev
-poetry run python -m agent_sync refresh-external-resources --root .
-poetry run python -m agent_sync mirror-harnesses --root .
-poetry run pytest -q
+uv sync --locked
+uv run --locked python -m agent_sync refresh-external-resources
+uv run --locked python -m agent_sync mirror-harnesses
+uv run --locked black .
+uv run --locked pyright
+uv run --locked pyright -p .github/scripts
+uv run --locked pytest
 ```
 
-Both commands take `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes `--output-dir`.
+Both `agent_sync` commands take `--root`, `--agents-dir` and `--dry-run`. `mirror-harnesses` also takes `--output-dir`.
 
 ## Versioning
 

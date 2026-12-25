@@ -8,10 +8,11 @@ from agent_sync.generation.settings import (
     generate_claude_code_settings,
     generate_codex_settings,
 )
-from agent_sync.generation.skills import SKILLS_DIRNAME, generate_skills
+from agent_sync.generation.skills import generate_skills
 from agent_sync.models.generation import ArtifactRegistration, GenerationContext
 from agent_sync.models.output import ArtifactKind, Harness, HarnessAdapter, Manifest
 from agent_sync.utils import AgentSyncError
+from agent_sync.workspace import SKILLS_DIRNAME
 
 ARTIFACT_REGISTRY: Final[dict[ArtifactKind, ArtifactRegistration]] = {
     ArtifactKind.SKILL: ArtifactRegistration(
@@ -86,10 +87,20 @@ def owned_harness_directories() -> tuple[tuple[Harness, str], ...]:
     """Return every harness directory fully owned by the registry."""
 
     return tuple(
-        (harness, directory)
+        (harness, registration.owned_directory)
         for registration in ARTIFACT_REGISTRY.values()
-        for directory in (registration.owned_directory,)
-        if directory is not None
+        if registration.owned_directory is not None
         for harness in Harness
         if registration.handlers.for_harness(harness) is not None
+    )
+
+
+def owned_harness_files() -> tuple[tuple[Harness, str], ...]:
+    """Return every file directly under a harness directory that the registry owns."""
+
+    return tuple(
+        (harness, filename)
+        for registration in ARTIFACT_REGISTRY.values()
+        for harness in Harness
+        for filename in registration.owned_files.for_harness(harness)
     )
