@@ -221,9 +221,25 @@ class TestInstaller:
         """Test that a skill whose directory has another name is found by the name it declares."""
 
         front_matter = SkillFrontMatterFactory.build()
-        neighbour = SkillFrontMatterFactory.build(name="neighbour")
+        neighbor = SkillFrontMatterFactory.build(name="neighbor")
         materialize_skill(tmp_path / "renamed/SKILL.md", front_matter)
-        materialize_skill(tmp_path / "neighbour/SKILL.md", neighbour)
+        materialize_skill(tmp_path / "neighbor/SKILL.md", neighbor)
+
+        assert locate_skill_directory(tmp_path, front_matter.name) == tmp_path / "renamed"
+
+    @pytest.mark.parametrize("directory", ["", "neighbor"], ids=["root", "neighbor"])
+    @pytest.mark.parametrize(
+        "content", [b"\xff", b"---\nname: [\n---\n"], ids=["undecodable", "invalid-yaml"]
+    )
+    def test_unreadable_neighbor_is_ignored(self, tmp_path: Path, directory: str, content: bytes) -> None:
+        """Test that an unreadable document elsewhere in a repository does not hide the wanted skill."""
+
+        front_matter = SkillFrontMatterFactory.build()
+        materialize_skill(tmp_path / "renamed/SKILL.md", front_matter)
+
+        unreadable = tmp_path / directory / "SKILL.md"
+        unreadable.parent.mkdir(exist_ok=True)
+        unreadable.write_bytes(content)
 
         assert locate_skill_directory(tmp_path, front_matter.name) == tmp_path / "renamed"
 
