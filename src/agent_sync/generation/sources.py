@@ -25,6 +25,7 @@ from agent_sync.models.workspace import Workspace
 from agent_sync.skill_tree import discover_skill_directories, reached_through_link
 from agent_sync.utils import (
     AgentSyncError,
+    list_source_files,
     load_json_model,
     load_optional_json_model,
     read_source_text,
@@ -44,10 +45,7 @@ def load_harness_settings(workspace: Workspace) -> dict[Harness, HarnessSettings
 
     settings: dict[Harness, HarnessSettings] = {}
 
-    if not settings_dir(workspace).exists():
-        return settings
-
-    for path in sorted(settings_dir(workspace).glob("*.json")):
+    for path in list_source_files(settings_dir(workspace), ".json"):
         try:
             harness = Harness(path.stem)
         except ValueError as exc:
@@ -63,10 +61,7 @@ def load_model_overrides(workspace: Workspace) -> dict[str, AgentModelOverride]:
 
     overrides: dict[str, AgentModelOverride] = {}
 
-    if not models_dir(workspace).exists():
-        return overrides
-
-    for path in sorted(models_dir(workspace).glob("*.json")):
+    for path in list_source_files(models_dir(workspace), ".json"):
         overrides[validate_slug(path.stem, path)] = load_json_model(path, AgentModelOverride)
 
     return overrides
@@ -121,7 +116,7 @@ def load_skills(workspace: Workspace) -> list[SkillSource]:
 
     skills_dir = agents_dir(workspace) / SKILLS_DIRNAME
 
-    if not skills_dir.exists():
+    if not skills_dir.exists(follow_symlinks=False):
         return []
 
     directories_by_slug: dict[str, list[Path]] = {}
@@ -180,14 +175,9 @@ def load_markdown_sources[T: BaseModel](
 ) -> list[tuple[Path, str, T, str]]:
     """Load typed Markdown documents from one source directory, skipping its README."""
 
-    directory = agents_dir(workspace) / directory_name
-
-    if not directory.exists():
-        return []
-
     sources: list[tuple[Path, str, T, str]] = []
 
-    for path in sorted(directory.glob("*.md")):
+    for path in list_source_files(agents_dir(workspace) / directory_name, ".md"):
         if path.name == "README.md":
             continue
 

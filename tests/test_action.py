@@ -222,6 +222,22 @@ class TestAction:
 
         assert racing_sync_checkout.races.read_text() == str(99 - persist_script.PUSH_ATTEMPTS)
 
+    def test_rebase_conflict_names_the_file(
+        self,
+        persist_script: ModuleType,
+        racing_sync_checkout: RacingSyncCheckout,
+    ) -> None:
+        """Test that a sync commit conflicting with a newer push fails with the conflicting path."""
+
+        mirror = "generated/.claude/rules/sample.md"
+        commit_files(racing_sync_checkout.racer, {mirror: "Competing.\n"}, "compete")
+        subprocess.run(
+            ["git", "push", "--quiet", "origin", "HEAD:main"], cwd=racing_sync_checkout.racer, check=True
+        )
+
+        with pytest.raises(AgentSyncError, match=f"CONFLICT.*{mirror}"):
+            persist_script.persist_changes(racing_sync_checkout.workspace, "commit", "main")
+
     def test_dropped_sync_commit_is_recommitted(
         self,
         persist_script: ModuleType,

@@ -34,9 +34,11 @@ class TestCanonicalSources:
         with pytest.raises(AgentSyncError, match="Invalid JSON"):
             load_source_config(workspace)
 
-    @pytest.mark.parametrize("source", ["rules/sample.md", "permissions.json"], ids=["rule", "permissions"])
+    @pytest.mark.parametrize(
+        "source", ["rules/sample.md", "permissions.json", "rules", "agents", "settings", "models", "skills"]
+    )
     def test_dangling_source_links_fail(self, workspace: Workspace, source: str) -> None:
-        """Test that a source linked to a missing file fails instead of leaving its guidance out."""
+        """Test that a source linked to a missing target fails instead of leaving its guidance out."""
 
         link = agents_dir(workspace) / source
         link.parent.mkdir(exist_ok=True)

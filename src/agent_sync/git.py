@@ -25,6 +25,8 @@ def run_git(
 
     # An argument can be a remote URL holding a token, so the error names the subcommand alone.
     if result.returncode not in expected:
-        raise AgentSyncError(f"`git {arguments[0]}` failed (exit {result.returncode}):\n{result.stderr}")
+        raise AgentSyncError(
+            f"`git {arguments[0]}` failed (exit {result.returncode}):\n{result.stdout}\n{result.stderr}"
+        )
 
     return result

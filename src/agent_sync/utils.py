@@ -40,6 +40,15 @@ def read_source_text(path: Path) -> str:
         raise AgentSyncError(f"Source is not UTF-8 text: {path}: {exc}") from exc
 
 
+def list_source_files(directory: Path, suffix: str) -> list[Path]:
+    """List the files with one suffix in a source directory, none when the directory is absent."""
+
+    if not directory.exists(follow_symlinks=False):
+        return []
+
+    return sorted(path for path in directory.iterdir() if path.suffix == suffix)
+
+
 def load_json_model[T: BaseModel](path: Path, model: type[T]) -> T:
     """Load and validate a typed JSON file."""
 
