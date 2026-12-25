@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ from agent_sync.config import ActionConfig
 from agent_sync.document import read_skill_document
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.utils import AgentSyncError
+
+logger = logging.getLogger(__name__)
 
 SKILLS_CLI_AGENT: Final[str] = "universal"
 UNQUOTED_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
@@ -83,8 +86,11 @@ def normalize_upstream_front_matter(source_root: Path) -> None:
         if document.is_symlink():
             continue
 
-        with document.open(encoding="utf-8", newline="") as source:
-            content = source.read()
+        try:
+            with document.open(encoding="utf-8", newline="") as source:
+                content = source.read()
+        except UnicodeDecodeError:
+            continue
 
         opening_delimiter = re.match(r"---\r?\n", content)
 
@@ -130,6 +136,19 @@ def quote_malformed_description(match: re.Match[str]) -> str:
     return f"{match[1]}: {json.dumps(value, ensure_ascii=False)}{''.join(comment)}"
 
 
+def declares_skill(document: Path, name: str) -> bool:
+    """Report whether an upstream document declares a skill name, ignoring one that cannot be read."""
+
+    try:
+        front_matter, _ = read_skill_document(document)
+    except AgentSyncError as exc:
+        logger.warning("Ignoring an unreadable skill document: %s", exc)
+
+        return False
+
+    return front_matter.name == name
+
+
 def locate_skill_directory(
     search_root: Path,
     name: str,
@@ -150,7 +169,7 @@ def locate_skill_directory(
 
     root_document = search_root / "SKILL.md"
 
-    if root_document in documents and read_skill_document(root_document)[0].name == name:
+    if root_document in documents and declares_skill(root_document, name):
         return search_root
 
     directory_matches = [document.parent for document in documents if document.parent.name == name]
@@ -158,9 +177,7 @@ def locate_skill_directory(
     if len(directory_matches) == 1:
         return directory_matches[0]
 
-    metadata_matches = [
-        document.parent for document in documents if read_skill_document(document)[0].name == name
-    ]
+    metadata_matches = [document.parent for document in documents if declares_skill(document, name)]
 
     if len(metadata_matches) == 1:
         return metadata_matches[0]
