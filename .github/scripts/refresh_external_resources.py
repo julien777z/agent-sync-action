@@ -1,52 +1,15 @@
 import argparse
+import logging
 import os
 from pathlib import Path
-import subprocess
 
+from pydantic import ValidationError
 
-def object_exists(revision: str) -> bool:
-    """Report whether a Git object name resolves in this checkout."""
+from agent_sync.external_resources.sync import registry_changed
+from agent_sync.models.workspace import Workspace
+from agent_sync.utils import AgentSyncError
 
-    return (
-        subprocess.run(["git", "cat-file", "-e", revision], capture_output=True, check=False).returncode == 0
-    )
-
-
-def registry_changed(agents_dir: str, before: str, current: str) -> bool:
-    """Check whether the registered resource list changed in a push."""
-
-    if not before:
-        return False
-
-    prefix = subprocess.run(
-        ["git", "-C", agents_dir, "rev-parse", "--show-prefix"],
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-
-    if prefix.returncode != 0:
-        return False
-
-    registry = f"{prefix.stdout.strip()}external_resources.json"
-
-    if set(before) == {"0"}:
-        return object_exists(f"{current}:{registry}")
-
-    if not object_exists(f"{before}^{{commit}}"):
-        subprocess.run(["git", "fetch", "--depth=1", "origin", before], capture_output=True, check=False)
-
-        if not object_exists(f"{before}^{{commit}}"):
-            return False
-
-    changed = subprocess.run(
-        ["git", "diff", "--name-only", "-z", before, current],
-        capture_output=True,
-        check=True,
-    )
-
-    return registry.encode() in changed.stdout.split(b"\0")
-
+logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
@@ -55,15 +18,21 @@ if __name__ == "__main__":
 
     parser.add_argument("--agents-dir", required=True)
     parser.add_argument("--before", required=True)
-    parser.add_argument("--current", required=True)
     parser.add_argument("--event", required=True)
     parser.add_argument("--force", required=True)
     arguments: argparse.Namespace = parser.parse_args()
 
-    enabled: bool = arguments.force == "true" or (
-        arguments.event == "push"
-        and registry_changed(arguments.agents_dir, arguments.before, arguments.current)
-    )
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    try:
+        workspace = Workspace(root=Path.cwd(), agents_dirname=arguments.agents_dir, output_dirname="")
+        enabled = arguments.force == "true" or (
+            arguments.event == "push" and registry_changed(workspace, arguments.before)
+        )
+    except (AgentSyncError, OSError, ValidationError) as exc:
+        logger.error("%s", exc)
+
+        raise SystemExit(2) from exc
 
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write(f"enabled={str(enabled).lower()}\n")

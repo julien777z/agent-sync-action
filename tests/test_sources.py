@@ -7,7 +7,8 @@ from agent_sync.models.workspace import Workspace
 from agent_sync.generation.registry import generate_manifest
 from agent_sync.generation.sources import load_generation_context, load_source_config
 from agent_sync.utils import AgentSyncError
-from agent_sync.workspace import models_dir, settings_dir
+from agent_sync.workspace import agents_dir, models_dir, settings_dir
+from tests.factories import materialize_tree
 
 
 class TestCanonicalSources:
@@ -31,6 +32,34 @@ class TestCanonicalSources:
         (settings_dir(workspace) / "claude.json").write_text("{invalid")
 
         with pytest.raises(AgentSyncError, match="Invalid JSON"):
+            load_source_config(workspace)
+
+    @pytest.mark.parametrize("source", ["rules/sample.md", "permissions.json"], ids=["rule", "permissions"])
+    def test_dangling_source_links_fail(self, workspace: Workspace, source: str) -> None:
+        """Test that a source linked to a missing file fails instead of leaving its guidance out."""
+
+        link = agents_dir(workspace) / source
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to("missing")
+
+        with pytest.raises(FileNotFoundError, match=str(link)):
+            load_generation_context(workspace)
+
+    def test_native_rule_scope_fails(self, workspace: Workspace) -> None:
+        """Test that a rule scoped with Cursor's key fails with the key to use."""
+
+        materialize_tree(agents_dir(workspace), {"rules/sample.md": "---\nglobs: '**/*.py'\n---\n\n# Rule\n"})
+
+        with pytest.raises(AgentSyncError, match="Scope a rule with 'paths'"):
+            load_generation_context(workspace)
+
+    def test_unknown_cursor_setting_fails(self, workspace: Workspace) -> None:
+        """Test that a Cursor setting nothing mirrors fails instead of being dropped."""
+
+        settings_dir(workspace).mkdir()
+        (settings_dir(workspace) / "cursor.json").write_text('{"theme":"dark"}')
+
+        with pytest.raises(AgentSyncError, match=r"cursor\.json(?s:.)*theme\n.*Extra inputs"):
             load_source_config(workspace)
 
     def test_unknown_harness_settings_fail(self, workspace: Workspace) -> None:

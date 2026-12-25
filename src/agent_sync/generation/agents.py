@@ -35,7 +35,6 @@ def generate_agents(context: GenerationContext, harness: Harness) -> list[Genera
                 target_path=agents_dir / f"{source.slug}.md",
                 content=render_front_matter(front_matter, body),
                 artifact=ArtifactKind.AGENT,
-                source_path=source.path,
                 harness=harness,
             )
         )

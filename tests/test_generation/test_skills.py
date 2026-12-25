@@ -1,11 +1,11 @@
 import pytest
 
-from agent_sync.utils import AgentSyncError
 from agent_sync.generation.skills import generate_skills
+from agent_sync.generation.sources import load_generation_context
 from agent_sync.models.output import GeneratedLink, Harness
 from agent_sync.models.workspace import Workspace
+from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir
-from agent_sync.generation.sources import load_generation_context
 from tests.factories import SkillFrontMatterFactory, materialize_skill
 
 
@@ -88,6 +88,8 @@ class TestSkillGeneration:
     def test_rejects_harness_metadata_in_canonical_skill(
         self, workspace: Workspace, as_symlink: bool
     ) -> None:
+        """Test that metadata only one harness reads cannot live in a canonical skill."""
+
         front_matter = SkillFrontMatterFactory.build()
         source = agents_dir(workspace) / "skills" / front_matter.name / "SKILL.md"
         materialize_skill(source, front_matter)
@@ -102,12 +104,12 @@ class TestSkillGeneration:
             load_generation_context(workspace)
 
     @pytest.mark.parametrize(
-        "front_matter",
+        ("front_matter", "error"),
         [
-            "description: Does a thing.",
-            "name: sample-skill",
-            "name: another-skill\ndescription: Does a thing.",
-            "name: sample-skill\ndescription: '   '",
+            ("description: Does a thing.", "name\n  Field required"),
+            ("name: sample-skill", "description\n  Field required"),
+            ("name: another-skill\ndescription: Does a thing.", "must use directory name 'sample-skill'"),
+            ("name: sample-skill\ndescription: '   '", "description\n.*must not be empty"),
         ],
         ids=["missing-name", "missing-description", "mismatched-name", "blank-description"],
     )
@@ -115,6 +117,7 @@ class TestSkillGeneration:
         self,
         workspace: Workspace,
         front_matter: str,
+        error: str,
     ) -> None:
         """Test that incomplete or misaligned skill metadata fails generation."""
 
@@ -125,5 +128,5 @@ class TestSkillGeneration:
             encoding="utf-8",
         )
 
-        with pytest.raises(AgentSyncError):
+        with pytest.raises(AgentSyncError, match=error):
             load_generation_context(workspace)

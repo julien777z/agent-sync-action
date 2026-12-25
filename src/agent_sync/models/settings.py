@@ -1,23 +1,19 @@
 import json
 import tomllib
-from typing import Annotated, Final, Literal, cast
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from agent_sync.models.output import Harness, HarnessAdapter
-from agent_sync.utils import (
-    SAFE_SLUG_PATTERN,
-    AgentSyncError,
-    ensure_trailing_newline,
-)
+from agent_sync.utils import AgentSyncError, Slug, ensure_trailing_newline
 
 COMMAND_PERMISSIONS_FILENAME: Final[str] = "permissions.json"
 
 
 class PlatformSettings(BaseModel):
-    """Validate harness settings whose extra keys are mirrored unchanged."""
+    """Validate the settings of a harness that takes only a default agent model."""
 
-    model_config = ConfigDict(extra="allow", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     model: str | None = None
 
@@ -33,7 +29,9 @@ class ClaudePermissions(BaseModel):
 
 
 class ClaudeSettings(PlatformSettings):
-    """Validate Claude Code settings consumed by the generator."""
+    """Validate Claude Code settings, whose extra keys are mirrored unchanged."""
+
+    model_config = ConfigDict(extra="allow", strict=True)
 
     permissions: ClaudePermissions = Field(default_factory=ClaudePermissions)
 
@@ -76,6 +74,9 @@ class CodexSettings(BaseModel):
         return rendered
 
 
+type HarnessSettings = ClaudeSettings | CodexSettings | PlatformSettings
+
+
 class AgentModelOverride(HarnessAdapter[str | None]):
     """Validate one agent's per-harness model overrides, each optional."""
 
@@ -104,7 +105,7 @@ class SkillScriptCommand(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    skill: Annotated[str, StringConstraints(pattern=SAFE_SLUG_PATTERN.pattern)]
+    skill: Slug
     script: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$")]
     interpreter: list[CommandToken] = Field(default_factory=list[CommandToken])
     arguments: list[CommandToken] = Field(default_factory=list[CommandToken])
@@ -137,21 +138,6 @@ class CommandPermissions(BaseModel):
     ask: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
     deny: list[CommandPrefix] = Field(default_factory=list[CommandPrefix])
 
-    @field_validator("ask", "deny", mode="before")
-    @classmethod
-    def reject_skill_scripts(cls, entries: object) -> object:
-        """Reject skill-script entries outside allow, where no harness can enforce them."""
-
-        if not isinstance(entries, list):
-            return entries
-
-        items = cast("list[object]", entries)
-
-        if any(isinstance(item, dict) for item in items):
-            raise ValueError("Skill-script entries belong in allow; ask and deny take command prefixes only")
-
-        return items
-
     @field_validator("allow", "ask", "deny")
     @classmethod
     def validate_unique_prefixes(cls, entries: list[CommandEntry]) -> list[CommandEntry]:
@@ -183,6 +169,6 @@ class SourceConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings]
+    settings: dict[Harness, HarnessSettings]
     model_overrides: dict[str, AgentModelOverride]
     permissions: CommandPermissions | None = None

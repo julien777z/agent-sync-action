@@ -1,9 +1,9 @@
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from agent_sync.utils import SAFE_SLUG_PATTERN, escapes_base_directory
+from agent_sync.utils import Slug, escapes_base_directory
 
 
 def validate_source_path(value: str) -> str:
@@ -16,6 +16,9 @@ def validate_source_path(value: str) -> str:
 
 
 type SourcePath = Annotated[str, AfterValidator(validate_source_path)]
+type SkillCategory = Annotated[
+    str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$")
+]
 
 
 class ExternalSkill(BaseModel):
@@ -24,47 +27,13 @@ class ExternalSkill(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     kind: Literal["skill"]
-    name: str
+    name: Slug
     repo: str
-    skill: str | None = None
+    skill: Slug | None = None
     source_path: SourcePath | None = None
-    category: str | None = None
-    skill_name_override: str | None = None
+    category: SkillCategory | None = None
+    skill_name_override: Slug | None = None
     update_on_sync: bool
-
-    @field_validator("name", "skill_name_override")
-    @classmethod
-    def validate_name(cls, value: str | None) -> str | None:
-        """Reject names that would not be a safe skill directory slug."""
-
-        if value is not None and not SAFE_SLUG_PATTERN.fullmatch(value):
-            raise ValueError(f"Invalid skill name '{value}' (must match {SAFE_SLUG_PATTERN.pattern})")
-
-        return value
-
-    @field_validator("skill")
-    @classmethod
-    def validate_skill(cls, value: str | None) -> str | None:
-        """Reject upstream skill selectors that are not safe slugs."""
-
-        if value is not None and not SAFE_SLUG_PATTERN.fullmatch(value):
-            raise ValueError(f"Invalid upstream skill '{value}' (must match {SAFE_SLUG_PATTERN.pattern})")
-
-        return value
-
-    @field_validator("category")
-    @classmethod
-    def validate_category(cls, value: str | None) -> str | None:
-        """Reject category paths whose segments are not safe slugs."""
-
-        if value is not None and not all(
-            SAFE_SLUG_PATTERN.fullmatch(segment) for segment in value.split("/")
-        ):
-            raise ValueError(
-                f"Invalid category '{value}' (each '/'-separated segment must match {SAFE_SLUG_PATTERN.pattern})"
-            )
-
-        return value
 
     @property
     def relative_path(self) -> Path:
@@ -87,6 +56,12 @@ class ExternalSkill(BaseModel):
 
         return self.skill or self.name
 
+    @property
+    def source_url(self) -> str:
+        """Return the repository URL an installed copy records as its source."""
+
+        return f"https://github.com/{self.repo}"
+
 
 class ExternalDirectory(BaseModel):
     """Represent a reference directory to vendor without treating it as a skill."""
@@ -94,20 +69,10 @@ class ExternalDirectory(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     kind: Literal["directory"]
-    name: str
+    name: Slug
     repo: str
     source_path: SourcePath
     update_on_sync: bool
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        """Require a safe local directory name."""
-
-        if not SAFE_SLUG_PATTERN.fullmatch(value):
-            raise ValueError(f"Invalid resource name '{value}'")
-
-        return value
 
 
 class DirectorySourceMarker(BaseModel):
@@ -124,7 +89,7 @@ class ResourcesRegistry(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    version: int = 1
+    version: Literal[1] = 1
     resources: list[ExternalSkill | ExternalDirectory] = Field(
         default_factory=list[ExternalSkill | ExternalDirectory]
     )
@@ -152,7 +117,7 @@ class ResourcesRegistry(BaseModel):
 
         for index, path in enumerate(skill_paths):
             for other in skill_paths[:index]:
-                if path == other or path in other.parents or other in path.parents:
+                if path in other.parents or other in path.parents:
                     raise ValueError(f"External skill destinations overlap: {other} and {path}")
 
         return self

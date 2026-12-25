@@ -1,9 +1,12 @@
 import os
 import shutil
 from pathlib import Path
+from typing import Final
 
 from agent_sync.models.workspace import Workspace
 from agent_sync.utils import AgentSyncError
+
+SKILLS_DIRNAME: Final[str] = "skills"
 
 
 def agents_dir(workspace: Workspace) -> Path:
@@ -36,13 +39,13 @@ def models_dir(workspace: Workspace) -> Path:
     return agents_dir(workspace) / "models"
 
 
-def read_optional_text(path: Path) -> str | None:
-    """Read UTF-8 text when a path exists."""
+def read_output_text(path: Path) -> str | None:
+    """Read an output's text when it exists, replacing undecodable bytes so it compares as changed."""
 
     if not path.exists():
         return None
 
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def read_link(path: Path) -> str | None:
@@ -72,34 +75,32 @@ def replace_link(workspace: Workspace, path: Path, target: Path) -> None:
 
     prepare_parent(workspace, path)
 
-    if path.is_symlink() or path.exists():
+    if path.exists(follow_symlinks=False):
         delete_path(workspace, path)
 
     path.symlink_to(os.path.relpath(target, path.parent))
 
 
-def find_parent_blockers(workspace: Workspace, path: Path) -> list[Path]:
-    """Return non-directory ancestors that would make an output unsafe to write."""
+def find_parent_blocker(workspace: Workspace, path: Path) -> Path | None:
+    """Return the outermost non-directory ancestor that would make an output unsafe to write."""
 
-    relative_parent = path.parent.relative_to(workspace.root)
     current = workspace.root
-    blockers: list[Path] = []
 
-    for part in relative_parent.parts:
+    for part in path.parent.relative_to(workspace.root).parts:
         current /= part
 
         if current.is_symlink() or (current.exists() and not current.is_dir()):
-            blockers.append(current)
+            return current
 
-            break
-
-    return blockers
+    return None
 
 
 def prepare_parent(workspace: Workspace, path: Path) -> None:
-    """Replace unsafe output ancestors, then create the output parent directory."""
+    """Replace an unsafe output ancestor, then create the output parent directory."""
 
-    for blocker in find_parent_blockers(workspace, path):
+    blocker = find_parent_blocker(workspace, path)
+
+    if blocker is not None:
         delete_path(workspace, blocker)
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,10 +109,7 @@ def prepare_parent(workspace: Workspace, path: Path) -> None:
 def contains(workspace: Workspace, path: Path) -> bool:
     """Report whether a path resolves to somewhere inside this repository."""
 
-    root = workspace.root.resolve()
-    resolved = path.parent.resolve() / path.name
-
-    return resolved == root or root in resolved.parents
+    return (path.parent.resolve() / path.name).is_relative_to(workspace.root.resolve())
 
 
 def delete_path(workspace: Workspace, path: Path) -> None:

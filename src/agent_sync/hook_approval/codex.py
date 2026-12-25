@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from datetime import timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
@@ -20,7 +21,7 @@ from agent_sync.workspace import output_root
 
 logger = logging.getLogger(__name__)
 
-APP_SERVER_DEADLINE_SECONDS: Final[float] = 30.0
+APP_SERVER_DEADLINE: Final[timedelta] = timedelta(seconds=30)
 
 
 class CodexAppServer:
@@ -42,7 +43,7 @@ class CodexAppServer:
         )
 
         self.expired = threading.Event()
-        self.deadline = threading.Timer(APP_SERVER_DEADLINE_SECONDS, self.expire)
+        self.deadline = threading.Timer(APP_SERVER_DEADLINE.total_seconds(), self.expire)
         self.next_id = 0
 
         self.deadline.start()
@@ -108,7 +109,7 @@ class CodexAppServer:
 
         if self.expired.is_set():
             raise self.failure(
-                f"did not finish within {APP_SERVER_DEADLINE_SECONDS:g} seconds, during {method}"
+                f"did not finish within {APP_SERVER_DEADLINE.total_seconds():g} seconds, during {method}"
             )
 
         raise self.failure(f"exited during {method}")
