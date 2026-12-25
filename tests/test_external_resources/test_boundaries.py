@@ -247,23 +247,26 @@ class TestExternalSkillBoundaries:
             "---\nname: sample\ndescription: |\n  Inspect: artifacts\n---\n\nBody.\n",
             "---\nname: sample\ndescription: Inspect: artifacts\nmetadata: [\n---\n\nBody.\n",
             "---\nname: sample\ndescription: Inspect: artifacts\n",
+            "---\nname: sample\ndescription: Inspect: caf\u00e9\n---\n",
         ],
         ids=[
             "quoted-scalar",
             "literal-block",
             "unrecoverable-yaml",
             "unterminated-front-matter",
+            "undecodable",
         ],
     )
     def test_preserves_other_upstream_documents(self, tmp_path: Path, content: str) -> None:
         """Test that valid or unrecoverable metadata remains byte-for-byte unchanged."""
 
         document = tmp_path / "SKILL.md"
-        document.write_text(content)
+        original = content.encode("latin-1")
+        document.write_bytes(original)
 
         installer.normalize_upstream_front_matter(tmp_path)
 
-        assert document.read_text() == content
+        assert document.read_bytes() == original
 
     def test_normalizes_end_of_file_front_matter(self, tmp_path: Path) -> None:
         """Test that malformed front matter closed at end of file is normalized."""

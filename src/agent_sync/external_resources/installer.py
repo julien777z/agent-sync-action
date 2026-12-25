@@ -83,8 +83,11 @@ def normalize_upstream_front_matter(source_root: Path) -> None:
         if document.is_symlink():
             continue
 
-        with document.open(encoding="utf-8", newline="") as source:
-            content = source.read()
+        try:
+            with document.open(encoding="utf-8", newline="") as source:
+                content = source.read()
+        except UnicodeDecodeError:
+            continue
 
         opening_delimiter = re.match(r"---\r?\n", content)
 
