@@ -5,21 +5,14 @@ import pytest
 from pydantic import ValidationError
 
 from agent_sync.config import ActionConfig
-from agent_sync.external_resources import sync
 from agent_sync.external_resources.directories import SOURCE_MARKER, update_external_directory
 from agent_sync.external_resources.sync import sync_external_resources
-from agent_sync.models.registry import (
-    DirectorySourceMarker,
-    ExternalDirectory,
-    ExternalSkill,
-    ResourcesRegistry,
-)
+from agent_sync.models.registry import DirectorySourceMarker, ResourcesRegistry
 from agent_sync.models.workspace import Workspace
+from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir
 from tests.factories import (
-    ExternalResourceFactory,
-    ExternalSkillFactory,
-    ResourcesRegistryFactory,
+    ExternalDirectoryFactory,
     materialize_registry,
     materialize_tree,
     stub_external_directory_upstream,
@@ -34,7 +27,7 @@ class TestExternalResources:
         """Test that paths cannot escape the upstream snapshot."""
 
         with pytest.raises(ValidationError):
-            ExternalResourceFactory.build(source_path=source_path)
+            ExternalDirectoryFactory.build(source_path=source_path)
 
     def test_duplicate_resource_names_fail(self) -> None:
         """Test that registrations cannot target the same directory."""
@@ -42,49 +35,16 @@ class TestExternalResources:
         with pytest.raises(ValidationError, match="names must be unique"):
             ResourcesRegistry(
                 resources=[
-                    ExternalResourceFactory.build(),
-                    ExternalResourceFactory.build(repo="example/other-reference"),
+                    ExternalDirectoryFactory.build(),
+                    ExternalDirectoryFactory.build(repo="example/other-reference"),
                 ]
             )
-
-    def test_mixed_registry_dispatches_each_kind_once(
-        self, workspace: Workspace, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Test that one registry routes skills and directories to their destinations."""
-
-        skill = ExternalSkillFactory.build()
-        directory = ExternalResourceFactory.build()
-        materialize_registry(
-            agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistry(resources=[skill, directory]),
-        )
-        calls: list[tuple[str, bool]] = []
-
-        def update_skill(entry: ExternalSkill, skills_dir: Path, dry_run: bool, config: ActionConfig) -> bool:
-            """Record one skill update."""
-
-            assert skills_dir == agents_dir(workspace) / "skills"
-            calls.append((entry.kind, dry_run))
-
-            return True
-
-        def update_directory(resolved_workspace: Workspace, entry: ExternalDirectory, dry_run: bool) -> bool:
-            assert resolved_workspace == workspace
-            calls.append((entry.kind, dry_run))
-            return True
-
-        monkeypatch.setattr(sync, "update_external_skill", update_skill)
-        monkeypatch.setattr(sync, "update_external_directory", update_directory)
-
-        sync_external_resources(workspace, dry_run=True, config=ActionConfig())
-
-        assert calls == [("skill", True), ("directory", True)]
 
     @pytest.mark.parametrize("kind", ["unknown", None], ids=["invalid", "missing"])
     def test_invalid_kind_and_missing_kind_fail(self, kind: str | None) -> None:
         """Test that every resource selects a supported vendoring behavior."""
 
-        resource = ExternalResourceFactory.build().model_dump()
+        resource = ExternalDirectoryFactory.build().model_dump()
         if kind is None:
             del resource["kind"]
         else:
@@ -98,10 +58,10 @@ class TestExternalResources:
     ) -> None:
         """Test that refresh preserves upstream files and removes stale local files."""
 
-        resource = ExternalResourceFactory.build()
+        resource = ExternalDirectoryFactory.build()
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[resource]),
+            ResourcesRegistry(resources=[resource]),
         )
         source_files = {"guide.md": "# Guide\n", "nested/example.txt": "example\n"}
 
@@ -128,7 +88,7 @@ class TestExternalResources:
     def test_removes_stale_link(self, workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that refresh removes a stale link when upstream files are unchanged."""
 
-        resource = ExternalResourceFactory.build(name="stale-link-reference", repo="example/stale-link")
+        resource = ExternalDirectoryFactory.build(name="stale-link-reference", repo="example/stale-link")
         stub_external_directory_upstream(monkeypatch, resource, {"guide.md": "upstream"})
         destination = agents_dir(workspace) / "resources" / resource.name
         assert update_external_directory(workspace, resource, dry_run=False)
@@ -136,27 +96,24 @@ class TestExternalResources:
         stale_link = destination / "stale-link"
         stale_link.symlink_to("missing")
 
-        assert stale_link.is_symlink()
-
         assert update_external_directory(workspace, resource, dry_run=False)
 
-        assert not stale_link.exists()
         assert not stale_link.is_symlink()
         assert not update_external_directory(workspace, resource, dry_run=False)
 
     def test_refuses_unmanaged_destination(self, workspace: Workspace) -> None:
         """Test that an unmanaged directory is preserved."""
 
-        resource = ExternalResourceFactory.build()
+        resource = ExternalDirectoryFactory.build()
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[resource]),
+            ResourcesRegistry(resources=[resource]),
         )
         destination = agents_dir(workspace) / "resources" / resource.name
         destination.mkdir(parents=True)
         (destination / "notes.md").write_text("local", encoding="utf-8")
 
-        with pytest.raises(RuntimeError, match="not managed"):
+        with pytest.raises(AgentSyncError, match="not managed"):
             sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
         assert (destination / "notes.md").read_text() == "local"
@@ -166,7 +123,10 @@ class TestExternalResources:
     ) -> None:
         """Test that a linked ownership marker cannot claim a local directory."""
 
-        resource = ExternalResourceFactory.build(name="linked-source-reference", repo="example/linked-source")
+        resource = ExternalDirectoryFactory.build(
+            name="linked-source-reference", repo="example/linked-source"
+        )
+
         destination = agents_dir(workspace) / "resources" / resource.name
         destination.mkdir(parents=True)
         local_note = destination / "notes.md"
@@ -185,7 +145,7 @@ class TestExternalResources:
 
         stub_external_directory_upstream(monkeypatch, resource, {"guide.md": "upstream"})
 
-        with pytest.raises(RuntimeError, match="not managed"):
+        with pytest.raises(AgentSyncError, match="not managed"):
             update_external_directory(workspace, resource, dry_run=False)
 
         assert local_note.read_text(encoding="utf-8") == "local"
@@ -197,7 +157,7 @@ class TestExternalResources:
     ) -> None:
         """Test that a linked source ancestor cannot select another upstream directory."""
 
-        resource = ExternalResourceFactory.build(
+        resource = ExternalDirectoryFactory.build(
             name="linked-source-parent",
             repo="example/linked-source-parent",
             source_path="references/sub",
@@ -210,7 +170,7 @@ class TestExternalResources:
             links={"references": "docs"},
         )
 
-        with pytest.raises(RuntimeError, match="source directory does not exist"):
+        with pytest.raises(AgentSyncError, match="source directory does not exist"):
             update_external_directory(workspace, resource, dry_run=False)
 
         assert not (agents_dir(workspace) / "resources" / resource.name).exists()
@@ -218,16 +178,16 @@ class TestExternalResources:
     def test_refuses_linked_resource_parent(self, workspace: Workspace, tmp_path: Path) -> None:
         """Test that resource writes cannot follow a linked parent outside the workspace."""
 
-        resource = ExternalResourceFactory.build()
+        resource = ExternalDirectoryFactory.build()
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[resource]),
+            ResourcesRegistry(resources=[resource]),
         )
         outside = tmp_path / "outside"
         outside.mkdir()
         (agents_dir(workspace) / "resources").symlink_to(outside, target_is_directory=True)
 
-        with pytest.raises(RuntimeError, match="unsafe parent"):
+        with pytest.raises(AgentSyncError, match="unsafe parent"):
             sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
         assert not any(outside.iterdir())

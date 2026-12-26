@@ -6,7 +6,7 @@ from typing import Literal
 import pytest
 
 from agent_sync import utils
-from agent_sync.utils import run_command, trees_differ
+from agent_sync.utils import AgentSyncError, run_command, trees_differ
 from tests.factories import materialize_tree
 
 
@@ -54,10 +54,12 @@ class TestUtils:
 
         assert trees_differ(source, destination)
 
-    def test_stalled_command_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Test that a command outlasting the time limit is stopped and reported."""
+    def test_stalled_command_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """Test that a command outlasting the time limit is stopped and reported without its later arguments."""
 
         monkeypatch.setattr(utils, "COMMAND_TIMEOUT", timedelta(milliseconds=100))
 
-        with pytest.raises(RuntimeError, match="timed out after 0:00:00.1"):
-            run_command([sys.executable, "-c", "import time; time.sleep(60)"])
+        with pytest.raises(AgentSyncError, match="timed out after 0:00:00.1") as failure:
+            run_command([sys.executable, "-c", "import time; time.sleep(60)"], directory=tmp_path)
+
+        assert "time.sleep" not in str(failure.value)

@@ -11,8 +11,8 @@ inputs:
     description: Token used to commit and push changes (or open a pull request).
     default: ${{ github.token }}
   skills-cli-version:
-    description: Version of the skills CLI used to update external skills.
-    default: "1.5.13"
+    description: Version of the skills CLI used to update external skills; empty uses the version tested with this release.
+    default: ""
   mode:
     description: How to persist changes — commit (push to the branch) or pull-request.
     default: commit
@@ -34,22 +34,14 @@ runs:
       with:
         python-version-file: ${{ github.action_path }}/.python-version
 
-    - name: Read Node version
-      id: node
-      shell: bash
-      run: |
-        # setup-node cannot read a composite action's version file directly.
-        node_version="$(tr -d '[:space:]' < "$GITHUB_ACTION_PATH/.nvmrc")"
-        echo "version=$node_version" >> "$GITHUB_OUTPUT"
-
-    - name: Set up Node
-      uses: actions/setup-node@v6
-      with:
-        node-version: ${{ steps.node.outputs.version }}
-
     - name: Install dependencies
       shell: bash
       run: python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH"
+
+    - name: Set up Node
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: ${{ github.action_path }}/.nvmrc
 
     - name: Refresh external resources
       id: refresh
@@ -78,8 +70,7 @@ runs:
         REF_NAME: ${{ github.ref_name }}
       run: >-
         python "$GITHUB_ACTION_PATH/.github/scripts/persist_changes.py"
-        --action-path "$GITHUB_ACTION_PATH" --agents-dir "$AGENTS_DIR"
-        --output-dir "$OUTPUT_DIR" --mode "$MODE" --ref "$REF_NAME"
+        --agents-dir "$AGENTS_DIR" --output-dir "$OUTPUT_DIR" --mode "$MODE" --ref "$REF_NAME"
 
     - name: Verify sync idempotence
       if: ${{ inputs.dry-run != 'true' }}

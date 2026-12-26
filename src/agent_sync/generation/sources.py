@@ -1,13 +1,13 @@
 import logging
-from typing import Final
 from pathlib import Path
+from typing import Final
 
 from pydantic import BaseModel
 
-from agent_sync.document import parse_markdown
+from agent_sync.document import parse_markdown, read_skill_document
 from agent_sync.generation.hook_sources import load_hooks
 from agent_sync.generation.instructions import render_instructions
-from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
+from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter
 from agent_sync.models.generation import AgentSource, GenerationContext, RuleSource, SkillSource
 from agent_sync.models.output import Harness, HarnessAdapter
 from agent_sync.models.settings import (
@@ -16,46 +16,42 @@ from agent_sync.models.settings import (
     ClaudeSettings,
     CodexSettings,
     CommandPermissions,
+    HarnessSettings,
     PlatformSettings,
     SkillScriptCommand,
     SourceConfig,
 )
 from agent_sync.models.workspace import Workspace
 from agent_sync.skill_tree import discover_skill_directories, reached_through_link
-from agent_sync.utils import AgentSyncError, load_json_model, validate_slug
-from agent_sync.workspace import agents_dir, models_dir, read_optional_text, settings_dir
+from agent_sync.utils import (
+    AgentSyncError,
+    list_source_files,
+    load_json_model,
+    load_optional_json_model,
+    read_source_text,
+    validate_slug,
+)
+from agent_sync.workspace import SKILLS_DIRNAME, agents_dir, models_dir, settings_dir
 
 logger = logging.getLogger(__name__)
 
-HARNESS_SETTINGS_MODELS: Final[HarnessAdapter[type[ClaudeSettings | CodexSettings | PlatformSettings]]] = (
-    HarnessAdapter(
-        claude=ClaudeSettings,
-        cursor=PlatformSettings,
-        codex=CodexSettings,
-    )
-)
+HARNESS_SETTINGS_MODELS: Final[
+    HarnessAdapter[type[ClaudeSettings] | type[CodexSettings] | type[PlatformSettings]]
+] = HarnessAdapter(claude=ClaudeSettings, cursor=PlatformSettings, codex=CodexSettings)
 
 
-def load_harness_settings(
-    workspace: Workspace,
-) -> dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings]:
+def load_harness_settings(workspace: Workspace) -> dict[Harness, HarnessSettings]:
     """Load each harness's canonical settings file with that harness's settings model."""
 
-    settings: dict[Harness, ClaudeSettings | CodexSettings | PlatformSettings] = {}
+    settings: dict[Harness, HarnessSettings] = {}
 
-    if not settings_dir(workspace).exists():
-        return settings
-
-    for path in sorted(settings_dir(workspace).glob("*.json")):
+    for path in list_source_files(settings_dir(workspace), ".json"):
         try:
             harness = Harness(path.stem)
         except ValueError as exc:
             raise AgentSyncError(f"Unsupported harness settings file: {path}") from exc
 
-        loaded = load_json_model(path, HARNESS_SETTINGS_MODELS.for_harness(harness))
-
-        if loaded is not None:
-            settings[harness] = loaded
+        settings[harness] = load_json_model(path, HARNESS_SETTINGS_MODELS.for_harness(harness))
 
     return settings
 
@@ -65,15 +61,8 @@ def load_model_overrides(workspace: Workspace) -> dict[str, AgentModelOverride]:
 
     overrides: dict[str, AgentModelOverride] = {}
 
-    if not models_dir(workspace).exists():
-        return overrides
-
-    for path in sorted(models_dir(workspace).glob("*.json")):
-        slug = validate_slug(path.stem, path)
-        loaded = load_json_model(path, AgentModelOverride)
-
-        if loaded is not None:
-            overrides[slug] = loaded
+    for path in list_source_files(models_dir(workspace), ".json"):
+        overrides[validate_slug(path.stem, path)] = load_json_model(path, AgentModelOverride)
 
     return overrides
 
@@ -84,7 +73,9 @@ def load_source_config(workspace: Workspace) -> SourceConfig:
     return SourceConfig(
         settings=load_harness_settings(workspace),
         model_overrides=load_model_overrides(workspace),
-        permissions=load_json_model(agents_dir(workspace) / COMMAND_PERMISSIONS_FILENAME, CommandPermissions),
+        permissions=load_optional_json_model(
+            agents_dir(workspace) / COMMAND_PERMISSIONS_FILENAME, CommandPermissions
+        ),
     )
 
 
@@ -92,12 +83,11 @@ def load_root_rule(workspace: Workspace, filename: str) -> RuleSource | None:
     """Read one optional root guidance file as a rule."""
 
     path = agents_dir(workspace) / filename
-    content = read_optional_text(path)
 
-    if content is None:
+    if not path.exists(follow_symlinks=False):
         return None
 
-    front_matter, body = parse_markdown(content, RuleFrontMatter, str(path))
+    front_matter, body = parse_markdown(read_source_text(path), RuleFrontMatter, str(path))
 
     return RuleSource(slug=path.stem, path=path, front_matter=front_matter, body=body)
 
@@ -107,26 +97,26 @@ def load_skill(slug: str, directory: Path) -> SkillSource:
 
     forbidden_metadata = directory / "agents/openai.yaml"
 
-    if forbidden_metadata.exists() or forbidden_metadata.is_symlink():
+    if forbidden_metadata.exists(follow_symlinks=False):
         raise AgentSyncError(f"Repository skills cannot contain {forbidden_metadata}")
 
     path = directory / "SKILL.md"
-    front_matter, _ = parse_markdown(path.read_text(encoding="utf-8"), SkillFrontMatter, str(path))
+    front_matter, _ = read_skill_document(path)
 
     if front_matter.name != slug:
         raise AgentSyncError(
             f"Skill {path} must use directory name {slug!r} as its front matter name, not {front_matter.name!r}"
         )
 
-    return SkillSource(slug=slug, path=path, directory=directory, front_matter=front_matter)
+    return SkillSource(slug=slug, directory=directory)
 
 
 def load_skills(workspace: Workspace) -> list[SkillSource]:
     """Load every skill under the canonical skills tree, which may group them in folders."""
 
-    skills_dir = agents_dir(workspace) / "skills"
+    skills_dir = agents_dir(workspace) / SKILLS_DIRNAME
 
-    if not skills_dir.exists():
+    if not skills_dir.exists(follow_symlinks=False):
         return []
 
     directories_by_slug: dict[str, list[Path]] = {}
@@ -185,23 +175,15 @@ def load_markdown_sources[T: BaseModel](
 ) -> list[tuple[Path, str, T, str]]:
     """Load typed Markdown documents from one source directory, skipping its README."""
 
-    directory = agents_dir(workspace) / directory_name
-
-    if not directory.exists():
-        return []
-
     sources: list[tuple[Path, str, T, str]] = []
 
-    for path in sorted(directory.glob("*.md")):
+    for path in list_source_files(agents_dir(workspace) / directory_name, ".md"):
         if path.name == "README.md":
             continue
 
         slug = validate_slug(path.stem, path)
-        content = read_optional_text(path)
-
-        if content is not None:
-            front_matter, body = parse_markdown(content, model, str(path))
-            sources.append((path, slug, front_matter, body))
+        front_matter, body = parse_markdown(read_source_text(path), model, str(path))
+        sources.append((path, slug, front_matter, body))
 
     return sources
 
@@ -218,8 +200,8 @@ def load_generation_context(workspace: Workspace) -> GenerationContext:
             validate_skill_script(entry, skills)
 
     agents = [
-        AgentSource(slug=slug, path=path, front_matter=front_matter, body=body)
-        for path, slug, front_matter, body in load_markdown_sources(workspace, "agents", AgentFrontMatter)
+        AgentSource(slug=slug, front_matter=front_matter, body=body)
+        for _, slug, front_matter, body in load_markdown_sources(workspace, "agents", AgentFrontMatter)
     ]
 
     rules = [

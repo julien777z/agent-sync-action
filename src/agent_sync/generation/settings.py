@@ -1,14 +1,11 @@
 import json
-from pathlib import Path
 from typing import Final
 
 from agent_sync.generation.hooks import native_hook_events, render_hook_commands
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.generation.skills import SKILLS_DIRNAME
 from agent_sync.models.generation import CommandRuleFormat, GenerationContext
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.models.settings import (
-    COMMAND_PERMISSIONS_FILENAME,
     NATIVE_COMMAND_DECISIONS,
     ClaudePermissions,
     ClaudeSettings,
@@ -16,7 +13,7 @@ from agent_sync.models.settings import (
     SkillScriptCommand,
 )
 from agent_sync.utils import AgentSyncError, ensure_trailing_newline
-from agent_sync.workspace import agents_dir, output_root, settings_dir
+from agent_sync.workspace import SKILLS_DIRNAME, agents_dir, output_root, settings_dir
 
 
 def native_command_rules(context: GenerationContext, harness: Harness) -> dict[str, list[str]]:
@@ -40,7 +37,7 @@ def native_command_rules(context: GenerationContext, harness: Harness) -> dict[s
             if not isinstance(entry, SkillScriptCommand):
                 rules.setdefault(native, []).extend(rule_format.rules(entry, native))
             elif rule_format.skill_script is not None:
-                prefix = entry.command(rule_format.skill_script(entry, harness))
+                prefix = entry.command(rule_format.skill_script(entry))
                 rules.setdefault(native, []).extend(rule_format.rules(prefix, native))
 
     return rules
@@ -57,18 +54,6 @@ def add_claude_command_rules(
     }
 
     return native.model_copy(update=rules)
-
-
-def claude_settings_source(context: GenerationContext, harness: Harness) -> Path:
-    """Name the canonical source a generated Claude Code settings file is attributed to."""
-
-    if context.hook_config is not None:
-        return agents_dir(context.workspace) / "hooks/hooks.json"
-
-    if context.source_config.permissions is not None:
-        return agents_dir(context.workspace) / COMMAND_PERMISSIONS_FILENAME
-
-    return settings_dir(context.workspace) / f"{harness.value}.json"
 
 
 def generate_claude_code_settings(context: GenerationContext, harness: Harness) -> list[GeneratedOutput]:
@@ -105,7 +90,6 @@ def generate_claude_code_settings(context: GenerationContext, harness: Harness) 
                 json.dumps({"$comment": GENERATED_FILE_NOTICE, **values}, indent=2)
             ),
             artifact=ArtifactKind.SETTING,
-            source_path=claude_settings_source(context, harness),
             harness=harness,
         )
     ]
@@ -132,7 +116,6 @@ def generate_codex_config(context: GenerationContext, harness: Harness) -> list[
             target_path=harness.root(output_root(context.workspace)) / "config.toml",
             content=settings.render_toml(GENERATED_FILE_NOTICE),
             artifact=ArtifactKind.SETTING,
-            source_path=settings_dir(context.workspace) / "codex.json",
             harness=harness,
         )
     ]
@@ -151,7 +134,6 @@ def generate_codex_command_rules(context: GenerationContext, harness: Harness) -
             target_path=harness.root(output_root(context.workspace)) / "rules/agent-sync-permissions.rules",
             content=ensure_trailing_newline("\n".join([f"# {GENERATED_FILE_NOTICE}", *rules])),
             artifact=ArtifactKind.SETTING,
-            source_path=agents_dir(context.workspace) / COMMAND_PERMISSIONS_FILENAME,
             harness=harness,
         ),
     ]
@@ -181,7 +163,7 @@ def exec_policy_prefix_rules(prefix: list[str], decision: str) -> list[str]:
     return [f'prefix_rule(pattern={json.dumps(prefix)}, decision="{decision}")']
 
 
-def wildcard_skill_script(entry: SkillScriptCommand, harness: Harness) -> str:
+def wildcard_skill_script(entry: SkillScriptCommand) -> str:
     """Name a skill script by a wildcard and its path below a skills directory."""
 
     return f"*/{SKILLS_DIRNAME}/{entry.skill}/{entry.script}"

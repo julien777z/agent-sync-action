@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import yaml
 from pydantic import BaseModel, JsonValue, ValidationError
 
-from agent_sync.models.document import FrontMatterValues
-from agent_sync.utils import AgentSyncError, ensure_trailing_newline
+from agent_sync.models.document import FrontMatterValues, SkillFrontMatter
+from agent_sync.utils import AgentSyncError, ensure_trailing_newline, read_source_text
 
 type YamlMapping = dict[str, JsonValue]
 
@@ -39,6 +41,12 @@ def parse_markdown[T: BaseModel](content: str, model: type[T], source: str) -> t
     return front_matter, body.strip()
 
 
+def read_skill_document(document: Path) -> tuple[SkillFrontMatter, str]:
+    """Read and validate one SKILL.md."""
+
+    return parse_markdown(read_source_text(document), SkillFrontMatter, str(document))
+
+
 class ExpandedDumper(yaml.SafeDumper):
     """Write every value in full, so shared objects never become YAML anchors."""
 
@@ -52,12 +60,7 @@ def render_front_matter(front_matter: BaseModel | YamlMapping, body: str) -> str
     """Render validated YAML front matter followed by a Markdown body."""
 
     if isinstance(front_matter, BaseModel):
-        values = FrontMatterValues.model_validate(
-            front_matter.model_dump(
-                by_alias=True,
-                exclude_none=True,
-            )
-        ).root
+        values = front_matter.model_dump(by_alias=True, exclude_none=True)
     else:
         values = front_matter
 

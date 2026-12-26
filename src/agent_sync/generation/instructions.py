@@ -87,7 +87,6 @@ def generate_instructions(context: GenerationContext) -> list[GeneratedOutput]:
             target_path=context.workspace.root / "AGENTS.md",
             content=context.instructions,
             artifact=ArtifactKind.INSTRUCTIONS,
-            source_path=agents_dir(context.workspace) / "rules",
         )
     ]
 
@@ -110,7 +109,6 @@ def generate_shared_instructions(context: GenerationContext, harness: Harness) -
             target_path=harness.root(output_root(context.workspace)) / "AGENTS.md",
             content=content,
             artifact=ArtifactKind.INSTRUCTIONS,
-            source_path=agents_dir(context.workspace) / "rules",
             harness=harness,
         )
     ]

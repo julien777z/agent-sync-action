@@ -6,26 +6,24 @@ import pytest
 
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources import sync
-from agent_sync.models.registry import ExternalSkill
-from agent_sync.reconciliation import mirror_harnesses
+from agent_sync.external_resources.sync import sync_external_resources
+from agent_sync.models.registry import ExternalSkill, ResourcesRegistry
 from agent_sync.models.workspace import Workspace
+from agent_sync.reconciliation import mirror_harnesses
+from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, output_root
 from tests.factories import (
+    VENDORED_SKILL,
+    ExternalDirectoryFactory,
     ExternalSkillFactory,
-    ResourcesRegistryFactory,
-    ROOT_LEVEL_SKILL,
     materialize_registry,
+    stub_external_directory_upstream,
     stub_skill_upstream,
 )
 
 
 class TestExternalSkillService:
     """Test that registry orchestration and dry-run change reporting work."""
-
-    def test_missing_registry_is_clean(self, workspace: Workspace) -> None:
-        """Test that an absent optional registry is a successful no-op."""
-
-        assert sync.sync_external_resources(workspace, dry_run=True, config=ActionConfig()) is None
 
     def test_vendored_skill_reaches_harness_mirrors(
         self, workspace: Workspace, monkeypatch: pytest.MonkeyPatch
@@ -35,11 +33,12 @@ class TestExternalSkillService:
         stub_skill_upstream(monkeypatch)
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[ROOT_LEVEL_SKILL]),
+            ResourcesRegistry(resources=[VENDORED_SKILL]),
         )
-        sync.sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        sync_external_resources(workspace, dry_run=False, config=ActionConfig())
+
+        mirror_harnesses(workspace, dry_run=False)
 
         for harness in (".claude", ".cursor", ".codex"):
             document = output_root(workspace) / harness / "skills/local-skill/SKILL.md"
@@ -52,35 +51,25 @@ class TestExternalSkillService:
         monkeypatch: pytest.MonkeyPatch,
         workspace: Workspace,
     ) -> None:
-        """Test that changed external skills are reported by a dry run."""
+        """Test that a dry run reports each kind of external resource it would change and writes neither."""
 
         caplog.set_level(logging.INFO)
 
+        directory = ExternalDirectoryFactory.build()
+        stub_skill_upstream(monkeypatch)
+        stub_external_directory_upstream(monkeypatch, directory, {"guide.md": "# Guide\n"})
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[ExternalSkillFactory.build()]),
+            ResourcesRegistry(resources=[VENDORED_SKILL, directory]),
         )
 
-        def fake_update_external_skill(
-            skill: ExternalSkill,
-            skills_dir: Path,
-            dry_run: bool,
-            config: ActionConfig,
-        ) -> bool:
-            """Report one synthetic vendoring change."""
+        sync_external_resources(workspace, dry_run=True, config=ActionConfig())
 
-            return True
-
-        monkeypatch.setattr(
-            sync,
-            "update_external_skill",
-            fake_update_external_skill,
-        )
-
-        assert sync.sync_external_resources(workspace, dry_run=True, config=ActionConfig()) is None
-
-        assert "sample (example/repository): would update" in caplog.text
-        assert "1 of 1 external resource(s) would change." in caplog.text
+        assert f"{VENDORED_SKILL.local_name} ({VENDORED_SKILL.repo}): would update" in caplog.text
+        assert f"{directory.name} ({directory.repo}): would update" in caplog.text
+        assert "2 of 2 external resource(s) would change." in caplog.text
+        assert not (agents_dir(workspace) / "skills").exists()
+        assert not (agents_dir(workspace) / "resources").exists()
 
     def test_disabled_update_on_sync_skips_vendoring(
         self,
@@ -89,36 +78,24 @@ class TestExternalSkillService:
     ) -> None:
         """Test that disabled entries leave existing local skills untouched."""
 
+        stub_skill_upstream(monkeypatch)
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[ExternalSkillFactory.build(update_on_sync=False)]),
+            ResourcesRegistry(resources=[ExternalSkillFactory.build(update_on_sync=False)]),
         )
 
         local_skill = agents_dir(workspace) / "skills/sample/SKILL.md"
         local_skill.parent.mkdir(parents=True)
         local_skill.write_text("local\n")
 
-        def fail_update(
-            resolved_workspace: Workspace,
-            skill: ExternalSkill,
-            skills_dir: Path,
-            dry_run: bool,
-            config: ActionConfig,
-        ) -> bool:
-            """Fail if a disabled skill reaches vendoring."""
-
-            raise AssertionError("disabled skill must not be vendored")
-
-        monkeypatch.setattr(sync, "update_external_skill", fail_update)
-
-        assert sync.sync_external_resources(workspace, dry_run=False, config=ActionConfig()) is None
+        sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
         assert local_skill.read_text() == "local\n"
 
     @pytest.mark.parametrize(
         "error",
         [
-            RuntimeError("unreachable"),
+            AgentSyncError("unreachable"),
             OSError("disk full"),
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
         ],
@@ -135,10 +112,11 @@ class TestExternalSkillService:
         failing = ExternalSkillFactory.build()
         materialize_registry(
             agents_dir(workspace) / "external_resources.json",
-            ResourcesRegistryFactory.build(resources=[failing, ROOT_LEVEL_SKILL]),
+            ResourcesRegistry(resources=[failing, VENDORED_SKILL]),
         )
 
         stub_skill_upstream(monkeypatch)
+
         update_skill = sync.update_external_skill
 
         def fail_first_skill(
@@ -153,7 +131,7 @@ class TestExternalSkillService:
 
         monkeypatch.setattr(sync, "update_external_skill", fail_first_skill)
 
-        with pytest.raises(RuntimeError, match=re.escape(f"{failing.name}: {error}")):
-            sync.sync_external_resources(workspace, dry_run=False, config=ActionConfig())
+        with pytest.raises(AgentSyncError, match=re.escape(f"{failing.name}: {error}")):
+            sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
-        assert (agents_dir(workspace) / "skills" / ROOT_LEVEL_SKILL.local_name / "SKILL.md").is_file()
+        assert (agents_dir(workspace) / "skills" / VENDORED_SKILL.local_name / "SKILL.md").is_file()

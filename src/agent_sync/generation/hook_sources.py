@@ -4,8 +4,8 @@ from shlex import shlex
 from agent_sync.models.generation import HookSource
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.workspace import Workspace
-from agent_sync.utils import AgentSyncError, load_json_model
-from agent_sync.workspace import agents_dir, read_optional_text
+from agent_sync.utils import AgentSyncError, load_optional_json_model, read_source_text
+from agent_sync.workspace import agents_dir
 
 
 def load_hook_files(hooks_dir: Path) -> list[HookSource]:
@@ -27,19 +27,18 @@ def load_hook_files(hooks_dir: Path) -> list[HookSource]:
         ):
             continue
 
-        content = read_optional_text(path)
+        content = read_source_text(path)
 
-        if content is not None:
-            sources.append(
-                HookSource(
-                    path=path,
-                    relative_path=relative_path,
-                    content=content,
-                    executable=bool(path.stat().st_mode & 0o111)
-                    or path.suffix == ".sh"
-                    or content.startswith("#!"),
-                )
+        sources.append(
+            HookSource(
+                path=path,
+                relative_path=relative_path,
+                content=content,
+                executable=bool(path.stat().st_mode & 0o111)
+                or path.suffix == ".sh"
+                or content.startswith("#!"),
             )
+        )
 
     return sources
 
@@ -115,7 +114,7 @@ def load_hooks(workspace: Workspace) -> tuple[list[HookSource], HooksConfig | No
 
     sources = load_hook_files(hooks_dir)
     registration = hooks_dir / "hooks.json"
-    config = load_json_model(registration, HooksConfig)
+    config = load_optional_json_model(registration, HooksConfig)
 
     if config is None:
         if sources:

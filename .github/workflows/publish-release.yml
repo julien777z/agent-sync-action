@@ -7,7 +7,6 @@ on:
         description: Version increment type
         required: true
         type: choice
-        default: patch
         options:
           - patch
           - minor
@@ -26,37 +25,32 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: astral-sh/setup-uv@v10.4.2
+
       - name: Bump version
         id: bump
         shell: bash
+        env:
+          INCREMENT: ${{ inputs.version_increment }}
         run: |
-          set -euo pipefail
-          current="$(cat VERSION)"
-          IFS=. read -r major minor patch <<< "$current"
-          case "${{ github.event.inputs.version_increment }}" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-          esac
-          new="${major}.${minor}.${patch}"
-          echo "$new" > VERSION
+          new="$(uv version --bump "$INCREMENT" --no-sync --short)"
           echo "new=$new" >> "$GITHUB_OUTPUT"
-          echo "major=v${major}" >> "$GITHUB_OUTPUT"
+          echo "major=v${new%%.*}" >> "$GITHUB_OUTPUT"
 
       - name: Commit, tag, and move the major tag
         shell: bash
+        env:
+          NEW: ${{ steps.bump.outputs.new }}
+          MAJOR: ${{ steps.bump.outputs.major }}
         run: |
-          set -euo pipefail
-          new="${{ steps.bump.outputs.new }}"
-          major="${{ steps.bump.outputs.major }}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore(release): v${new}"
-          git tag "v${new}"
-          git tag -f "$major"
+          git commit -m "chore(release): v${NEW}" -- pyproject.toml uv.lock
+          git tag "v${NEW}"
+          git tag -f "$MAJOR"
           git push origin HEAD
-          git push origin "v${new}"
-          git push origin -f "$major"
+          git push origin "v${NEW}"
+          git push origin -f "$MAJOR"
 
       - name: Create GitHub Release
         env:

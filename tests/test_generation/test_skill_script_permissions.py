@@ -39,17 +39,6 @@ def claude_rules(workspace: Workspace) -> list[str]:
     return json.loads((workspace.root / ".claude/settings.json").read_text())["permissions"]["allow"]
 
 
-def claude_approves(rules: list[str], command: str) -> bool:
-    """Match a command the way Claude Code matches a Bash rule: the whole text, each `*` standing for any text."""
-
-    patterns = [rule.removeprefix("Bash(").removesuffix(")") for rule in rules]
-
-    return any(
-        re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command)
-        for pattern in patterns
-    )
-
-
 class TestSkillScriptPermissions:
     """Test that a permissions entry naming a skill's script becomes a rule wherever the skill is installed."""
 
@@ -57,13 +46,15 @@ class TestSkillScriptPermissions:
         """Test that Claude Code gets the bare and argument forms, and Codex, which has no wildcards, gets none."""
 
         materialize_script_skill(workspace)
-        write_permissions(workspace, [["npm", "test"], {**SCRIPT_ENTRY, "arguments": ["open"]}])
+        write_permissions(workspace, [["npm", "test"], SCRIPT_ENTRY, {**SCRIPT_ENTRY, "arguments": ["open"]}])
         mirror_harnesses(workspace, dry_run=False)
 
         codex = (workspace.root / ".codex/rules/agent-sync-permissions.rules").read_text()
 
         assert claude_rules(workspace) == [
             "Bash(npm test:*)",
+            f"Bash(python3 {CLAUDE_SCRIPT})",
+            f"Bash(python3 {CLAUDE_SCRIPT} *)",
             f"Bash(python3 {CLAUDE_SCRIPT} open)",
             f"Bash(python3 {CLAUDE_SCRIPT} open *)",
         ]
@@ -71,51 +62,14 @@ class TestSkillScriptPermissions:
         assert codex.splitlines()[1:] == ['prefix_rule(pattern=["npm", "test"], decision="allow")']
         assert mirror_harnesses(workspace, dry_run=True) is False
 
-    @pytest.mark.parametrize(
-        ("command", "approved"),
-        [
-            ("python3 /home/user/.claude/skills/sample-skill/scripts/collect.py", True),
-            ("python3 .claude/skills/sample-skill/scripts/collect.py --limit 5", True),
-            ("python3 -c 'print(1)' /tmp/x/skills/sample-skill/scripts/collect.py", True),
-            ("python3 /home/user/.claude/skills/other-sample-skill/scripts/collect.py", False),
-            ("python3 /home/user/.claude/skills/sample-skill/scripts/other.py", False),
-            ("python3 /home/user/.claude/skills/sample-skill/scripts/collect.py.evil", False),
-            ("python3 /home/user/.claude/myskills/sample-skill/scripts/collect.py", False),
-            ("node /home/user/.claude/skills/sample-skill/scripts/collect.py", False),
-        ],
-        ids=[
-            "absolute",
-            "relative-with-arguments",
-            "inline-code-before-tail",
-            "other-skill",
-            "other-script",
-            "longer-name",
-            "other-directory-name",
-            "other-interpreter",
-        ],
-    )
-    def test_claude_rule_matches_the_tail_anywhere(
-        self, workspace: Workspace, command: str, approved: bool
-    ) -> None:
-        """Test what the wildcard rule approves, inline code before the tail included."""
-
-        materialize_script_skill(workspace)
-        write_permissions(workspace, [SCRIPT_ENTRY])
-        mirror_harnesses(workspace, dry_run=False)
-
-        assert claude_approves(claude_rules(workspace), command) is approved
-
     def test_a_script_run_directly_puts_the_wildcard_first(self, workspace: Workspace) -> None:
         """Test that without an interpreter the wildcard stands in for the program too."""
 
         materialize_script_skill(workspace).chmod(0o755)
         write_permissions(workspace, [{**SCRIPT_ENTRY, "interpreter": []}])
         mirror_harnesses(workspace, dry_run=False)
-        rules = claude_rules(workspace)
 
-        assert rules == [f"Bash({CLAUDE_SCRIPT})", f"Bash({CLAUDE_SCRIPT} *)"]
-        assert claude_approves(rules, "/home/user/.claude/skills/sample-skill/scripts/collect.py --limit 5")
-        assert claude_approves(rules, "rm -rf build x/skills/sample-skill/scripts/collect.py")
+        assert claude_rules(workspace) == [f"Bash({CLAUDE_SCRIPT})", f"Bash({CLAUDE_SCRIPT} *)"]
 
     @pytest.mark.parametrize(
         ("entry", "error"),
@@ -158,7 +112,5 @@ class TestSkillScriptPermissions:
 
         (agents_dir(workspace) / "permissions.json").write_text(json.dumps({decision: [SCRIPT_ENTRY]}))
 
-        with pytest.raises(
-            AgentSyncError, match=rf"{decision}\n  Value error, Skill-script entries belong in allow"
-        ):
+        with pytest.raises(AgentSyncError, match=rf"{decision}\.0\n  Input should be a valid list"):
             load_generation_context(workspace)

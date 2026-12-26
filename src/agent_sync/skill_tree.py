@@ -27,6 +27,7 @@ def discover_group(root: Path, ancestors: set[Path], linked: bool) -> list[Path]
             continue
 
         resolved = path.resolve()
+
         if resolved in ancestors:
             raise AgentSyncError(f"Skill grouping folder {path} links back to {resolved}")
 

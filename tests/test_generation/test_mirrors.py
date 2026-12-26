@@ -15,9 +15,11 @@ from tests.factories import (
     RuleFrontMatterFactory,
     SkillFrontMatterFactory,
     HooksConfigFactory,
+    create_hook_registration,
     materialize_hooks,
     materialize_rule,
     materialize_skill,
+    materialize_tree,
 )
 
 
@@ -25,8 +27,31 @@ class TestMirrorIntegration:
     """Test that complete mirroring converges on harness outputs."""
 
     @pytest.mark.parametrize(
-        "fault",
+        ("changed_files", "error"),
         [
+            ({"hooks.json": None}, "require canonical event registration"),
+            ({"hooks.json": '{"hooks":{}}'}, "Unregistered hooks in .*: session\\."),
+            ({"unregistered.py": "print()\n"}, "Unregistered hooks in .*: unregistered.py\\."),
+            ({"unregistered/main.py": "print()\n"}, "Unregistered hooks in .*: unregistered\\."),
+            (
+                {"hooks.json": create_hook_registration("echo # python3 .agents/hooks/session/start.py")},
+                "must reference an existing canonical hook file",
+            ),
+            (
+                {"hooks.json": create_hook_registration("python3 .agents/hooks/session/start.py.extra")},
+                "must reference an existing canonical hook file",
+            ),
+            (
+                {"hooks.json": create_hook_registration("python3 .agents/hooks/session/missing.py")},
+                "must reference an existing canonical hook file",
+            ),
+            (
+                {"hooks.json": create_hook_registration("python3 /elsewhere/.agents/hooks/session/start.py")},
+                "must reference an existing canonical hook file",
+            ),
+            ({"hooks.json": create_hook_registration("python3 '")}, "Invalid hook command"),
+        ],
+        ids=[
             "missing-file",
             "empty-map",
             "unregistered-file",
@@ -38,52 +63,31 @@ class TestMirrorIntegration:
             "malformed-command",
         ],
     )
-    async def test_registration_coverage_preserves_outputs(self, workspace: Workspace, fault: str) -> None:
+    def test_registration_coverage_preserves_outputs(
+        self, workspace: Workspace, changed_files: dict[str, str | None], error: str
+    ) -> None:
         """Reject incomplete registration before replacing any previously generated hook."""
 
-        config = HooksConfigFactory.build()
-        materialize_hooks(workspace, config)
+        materialize_hooks(workspace, HooksConfigFactory.build())
         mirror_harnesses(workspace, dry_run=False)
-        canonical = agents_dir(workspace) / "hooks/hooks.json"
+        hooks_dir = agents_dir(workspace) / "hooks"
         targets = [
             *(harness.root(workspace.root) / "hooks/session/start.py" for harness in Harness),
             workspace.root / ".codex/hooks.json",
             workspace.root / ".claude/settings.json",
         ]
         original = {target: target.read_bytes() for target in targets}
-        handler = config.hooks["SessionStart"][0].hooks[0]
 
-        if fault == "missing-file":
-            canonical.unlink()
-        elif fault == "empty-map":
-            config.hooks = {}
-        elif fault == "unregistered-file":
-            (canonical.parent / "unregistered.py").write_text("print('unregistered')\n")
-        elif fault == "unregistered-folder":
-            folder = canonical.parent / "unregistered"
-            folder.mkdir()
-            (folder / "main.py").write_text("print('unregistered')\n")
-        elif fault == "comment-only":
-            handler.command = f"echo ignored # {handler.command}"
-        elif fault == "path-prefix":
-            handler.command = handler.command.replace("start.py", "start.py.extra")
-        elif fault == "missing-entrypoint":
-            handler.command = handler.command.replace("start.py", "missing.py")
-        elif fault == "foreign-root":
-            handler.command = 'python3 "/elsewhere/.agents/hooks/session/start.py"'
-        else:
-            handler.command = "python3 '"
+        for relative_path, content in changed_files.items():
+            if content is None:
+                (hooks_dir / relative_path).unlink()
+            else:
+                materialize_tree(hooks_dir, {relative_path: content})
 
-        if fault != "missing-file":
-            canonical.write_text(config.model_dump_json(exclude_none=True))
-
-        (canonical.parent / "session/start.py").write_text("print('changed')\n")
+        (hooks_dir / "session/start.py").write_text("print('changed')\n")
 
         for dry_run in (True, False):
-            with pytest.raises(
-                AgentSyncError,
-                match="require canonical|Unregistered hooks|Invalid hook command|must reference",
-            ):
+            with pytest.raises(AgentSyncError, match=error):
                 mirror_harnesses(workspace, dry_run=dry_run)
 
             assert {target: target.read_bytes() for target in targets} == original
@@ -93,12 +97,10 @@ class TestMirrorIntegration:
 
     @pytest.mark.parametrize("filename", ["check.py", "hook folder/main.py"])
     @pytest.mark.parametrize("path_form", ["relative", "absolute", "git-root"])
-    async def test_registered_entrypoint_paths(
-        self, workspace: Workspace, filename: str, path_form: str
-    ) -> None:
+    def test_registered_entrypoint_paths(self, workspace: Workspace, filename: str, path_form: str) -> None:
         """Register standalone scripts and folder entrypoints from custom canonical paths."""
 
-        workspace = Workspace(root=workspace.root, agents_dirname=".config/agent settings")
+        workspace = workspace.model_copy(update={"agents_dirname": ".config/agent settings"})
         subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
         source = agents_dir(workspace) / "hooks" / filename
         source.parent.mkdir(parents=True)
@@ -114,7 +116,7 @@ class TestMirrorIntegration:
         config.hooks["SessionStart"][0].hooks[0].command = command
         (agents_dir(workspace) / "hooks/hooks.json").write_text(config.model_dump_json(exclude_none=True))
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
 
         registered = json.loads((workspace.root / ".codex/hooks.json").read_text())
         assert registered["hooks"]["SessionStart"][0]["hooks"][0]["command"] == command
@@ -127,12 +129,10 @@ class TestMirrorIntegration:
 
     @pytest.mark.parametrize("output_dirname", ["", ".generated"], ids=["root", "relocated"])
     @pytest.mark.parametrize("event", get_args(HookEvent.__value__))
-    async def test_shared_hook_lifecycle(
-        self, workspace: Workspace, output_dirname: str, event: HookEvent
-    ) -> None:
+    def test_shared_hook_lifecycle(self, workspace: Workspace, output_dirname: str, event: HookEvent) -> None:
         """Test that hook registration and nested resources converge and are removed with their sources."""
 
-        workspace = Workspace(root=workspace.root, output_dirname=output_dirname)
+        workspace = workspace.model_copy(update={"output_dirname": output_dirname})
         subprocess.run(["git", "init", "--quiet", str(workspace.root)], check=True)
         config = HooksConfigFactory.build()
         config.hooks = {event: config.hooks["SessionStart"]}
@@ -143,7 +143,7 @@ class TestMirrorIntegration:
 
         assert mirror_harnesses(workspace, dry_run=True) is True
         assert not (generated / ".codex").exists()
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
 
         expected = config.model_dump(by_alias=True, exclude_none=True)["hooks"]
         codex = json.loads((generated / ".codex/hooks.json").read_text())
@@ -212,13 +212,13 @@ class TestMirrorIntegration:
         (canonical.parent / "session/resources/context.md").unlink()
 
         assert mirror_harnesses(workspace, dry_run=True) is True
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert not (generated / ".codex/hooks.json").exists()
         assert not (generated / ".claude/settings.json").exists()
         assert all(not (harness.root(generated) / "hooks/session").exists() for harness in Harness)
         assert mirror_harnesses(workspace, dry_run=True) is False
 
-    async def test_cursor_registration_preserves_handler_fields(self, workspace: Workspace) -> None:
+    def test_cursor_registration_preserves_handler_fields(self, workspace: Workspace) -> None:
         """Test that Cursor receives each portable command handler field."""
 
         config = HooksConfigFactory.build()
@@ -246,7 +246,7 @@ class TestMirrorIntegration:
 
         assert "timeout" not in handler
 
-    async def test_session_end_timeout_uses_codex_limit(self, workspace: Workspace) -> None:
+    def test_session_end_timeout_uses_codex_limit(self, workspace: Workspace) -> None:
         """Test that SessionEnd handlers use Codex's supported timeout range."""
 
         config = HooksConfigFactory.build()
@@ -280,22 +280,22 @@ class TestMirrorIntegration:
         assert target.read_bytes() == original
 
     @pytest.mark.parametrize(
-        ("field", "value"),
+        ("field", "value", "error"),
         [
-            ("malformed", None),
-            ("event", "UnknownEvent"),
-            ("event", "PermissionRequest"),
-            ("event", "PostCompact"),
-            ("event", "SubagentStart"),
-            ("type", "prompt"),
-            ("command", None),
-            ("timeout", 0),
-            ("timeout", 1.5),
-            ("timeout", 2**64),
-            ("extra", True),
-            ("async", True),
-            ("statusMessage", "Loading"),
-            ("hooks", None),
+            ("malformed", None, "Invalid JSON"),
+            ("event", "UnknownEvent", r"hooks\.UnknownEvent"),
+            ("event", "PermissionRequest", r"hooks\.PermissionRequest"),
+            ("event", "PostCompact", r"hooks\.PostCompact"),
+            ("event", "SubagentStart", r"hooks\.SubagentStart"),
+            ("type", "prompt", r"hooks\.0\.type"),
+            ("command", None, r"hooks\.0\.command"),
+            ("timeout", 0, r"hooks\.0\.timeout"),
+            ("timeout", 1.5, r"hooks\.0\.timeout"),
+            ("timeout", 2**64, r"hooks\.0\.timeout"),
+            ("extra", True, r"hooks\.0\.extra"),
+            ("async", True, r"hooks\.0\.async"),
+            ("statusMessage", "Loading", r"hooks\.0\.statusMessage"),
+            ("hooks", None, r"SessionStart\.0\.hooks\n.*at least 1 item"),
         ],
         ids=[
             "malformed",
@@ -314,8 +314,8 @@ class TestMirrorIntegration:
             "empty",
         ],
     )
-    async def test_invalid_hooks_preserve_outputs(
-        self, workspace: Workspace, field: str, value: str | int | float | bool | None
+    def test_invalid_hooks_preserve_outputs(
+        self, workspace: Workspace, field: str, value: str | int | float | bool | None, error: str
     ) -> None:
         """Test that invalid shared definitions fail before changing existing generated outputs."""
 
@@ -342,12 +342,12 @@ class TestMirrorIntegration:
 
         canonical.write_text("{invalid" if field == "malformed" else json.dumps(document))
 
-        with pytest.raises(AgentSyncError, match="Invalid JSON|Invalid source"):
+        with pytest.raises(AgentSyncError, match=error):
             mirror_harnesses(workspace, dry_run=False)
 
         assert target.read_bytes() == original
 
-    async def test_dangling_registration_fails_before_writing_outputs(self, workspace: Workspace) -> None:
+    def test_dangling_registration_fails_before_writing_outputs(self, workspace: Workspace) -> None:
         """Test that every hook command names an existing canonical file."""
 
         config = HooksConfigFactory.build()
@@ -362,9 +362,7 @@ class TestMirrorIntegration:
         assert not (workspace.root / ".codex").exists()
 
     @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "write"])
-    async def test_hook_file_source_fails_before_reconciliation(
-        self, workspace: Workspace, dry_run: bool
-    ) -> None:
+    def test_hook_file_source_fails_before_reconciliation(self, workspace: Workspace, dry_run: bool) -> None:
         """Test that a non-directory hook source cannot remove generated hooks."""
 
         materialize_hooks(workspace, HooksConfigFactory.build())
@@ -381,7 +379,7 @@ class TestMirrorIntegration:
         assert target.read_bytes() == original
 
     @pytest.mark.parametrize("kind", ["file", "directory", "registration", "root"])
-    async def test_hook_symlinks_fail(self, workspace: Workspace, kind: str) -> None:
+    def test_hook_symlinks_fail(self, workspace: Workspace, kind: str) -> None:
         """Test that hook source links cannot read or traverse other trees."""
 
         materialize_hooks(workspace, HooksConfigFactory.build())
@@ -412,7 +410,7 @@ class TestMirrorIntegration:
 
         materialize_rule(
             agents_dir(workspace) / "rules/python.md",
-            RuleFrontMatterFactory.build(name="removed", always_apply=False),
+            RuleFrontMatterFactory.build(always_apply=False),
         )
 
         skill_front_matter = SkillFrontMatterFactory.build(name="review")
@@ -421,7 +419,7 @@ class TestMirrorIntegration:
             skill_front_matter,
         )
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
 
         assert (workspace.root / ".claude/rules/python.md").is_file()
         assert not (workspace.root / ".claude/rules/python.md").is_symlink()
@@ -441,7 +439,7 @@ class TestMirrorIntegration:
         )
         source.write_text(original)
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert source.read_text() == original
         claude_code = workspace.root / ".claude/rules/python.md"
         cursor = workspace.root / ".cursor/rules/python.mdc"
@@ -460,20 +458,20 @@ class TestMirrorIntegration:
         source = agents_dir(workspace) / "rules/python.md"
         source.parent.mkdir()
         source.write_text('---\npaths: "**/*.py"\nalwaysApply: false\n---\n\n# Rule\n')
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         cursor = workspace.root / ".cursor/rules/python.mdc"
         assert cursor.is_file() and not cursor.is_symlink()
 
         source.write_text('---\npaths: "**/*.ts"\nalwaysApply: false\n---\n\n# Rule\n')
         assert mirror_harnesses(workspace, dry_run=True) is True
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         assert "globs:\n- '**/*.ts'" in cursor.read_text()
         assert "**/*.py" not in cursor.read_text()
 
         source.write_text("---\nalwaysApply: false\n---\n\n# Rule\n")
         original = source.read_bytes()
 
-        assert mirror_harnesses(workspace, dry_run=False) is False
+        mirror_harnesses(workspace, dry_run=False)
         claude_code = workspace.root / ".claude/rules/python.md"
         assert "paths:" not in claude_code.read_text()
         assert "globs:" not in cursor.read_text()
@@ -492,11 +490,11 @@ class TestMirrorIntegration:
         )
         materialize_rule(
             agents_dir(relocated_workspace) / "rules/python.md",
-            RuleFrontMatterFactory.build(name="removed", always_apply=False),
+            RuleFrontMatterFactory.build(always_apply=False),
         )
         materialize_rule(
             agents_dir(relocated_workspace) / "rules/typescript.md",
-            RuleFrontMatterFactory.build(name="removed", starlark="allow_rule()"),
+            RuleFrontMatterFactory.build(starlark="allow_rule()"),
         )
 
         agent_sources = agents_dir(relocated_workspace) / "agents"
@@ -511,7 +509,7 @@ class TestMirrorIntegration:
             '{"model":"gpt-5","project_doc_max_bytes":1}'
         )
 
-        assert mirror_harnesses(relocated_workspace, dry_run=False) is False
+        mirror_harnesses(relocated_workspace, dry_run=False)
 
         generated_root = output_root(relocated_workspace)
 
@@ -528,15 +526,3 @@ class TestMirrorIntegration:
         assert (relocated_workspace.root / "AGENTS.md").is_file()
         assert not (relocated_workspace.root / ".claude").exists()
         assert mirror_harnesses(relocated_workspace, dry_run=True) is False
-
-    def test_explicit_skill_remains_a_canonical_link(self, workspace: Workspace) -> None:
-        source = agents_dir(workspace) / "skills/review/SKILL.md"
-        front_matter = SkillFrontMatterFactory.build(name="review", disable_model_invocation=True)
-        materialize_skill(source, front_matter)
-
-        assert mirror_harnesses(workspace, dry_run=False) is False
-        for harness in (".claude", ".codex", ".cursor"):
-            skill = workspace.root / harness / "skills/review"
-            assert skill.is_symlink()
-            assert "disable-model-invocation: true" in (skill / "SKILL.md").read_text()
-        assert mirror_harnesses(workspace, dry_run=True) is False

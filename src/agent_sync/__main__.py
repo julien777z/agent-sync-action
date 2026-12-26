@@ -18,14 +18,15 @@ def add_workspace_arguments(parser: argparse.ArgumentParser) -> None:
 
     parser.add_argument(
         "--root",
-        default=None,
-        help="Repository root (default: $AGENT_SYNC_ROOT or cwd).",
+        type=Path,
+        default=Path("."),
+        help="Repository root (default: the current directory).",
     )
 
     parser.add_argument(
         "--agents-dir",
-        default=None,
-        help="Canonical source directory (default: $AGENT_SYNC_AGENTS_DIR or .agents).",
+        default=".agents",
+        help="Canonical source directory (default: .agents).",
     )
 
     parser.add_argument(
@@ -44,7 +45,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
 
     commands = parser.add_subparsers(dest="command", required=True)
-    parser.set_defaults(output_dir=None)
+    parser.set_defaults(output_dir="")
 
     mirror_parser = commands.add_parser(
         "mirror-harnesses",
@@ -54,11 +55,8 @@ def create_parser() -> argparse.ArgumentParser:
 
     mirror_parser.add_argument(
         "--output-dir",
-        default=None,
-        help=(
-            "Directory that holds generated harness trees, relative to the root "
-            "(default: $AGENT_SYNC_OUTPUT_DIR or the root itself)."
-        ),
+        default="",
+        help="Directory that holds generated harness trees, relative to the root (default: the root itself).",
     )
 
     resource_parser = commands.add_parser(
@@ -76,21 +74,20 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
-        config = ActionConfig()
         workspace = Workspace(
-            root=Path(parsed.root or config.root or Path.cwd()).resolve(),
-            agents_dirname=parsed.agents_dir or config.agents_dir,
-            output_dirname=parsed.output_dir or config.output_dir,
+            root=parsed.root.resolve(),
+            agents_dirname=parsed.agents_dir,
+            output_dirname=parsed.output_dir,
         )
 
         if parsed.command == "mirror-harnesses":
             differences_found = mirror_harnesses(workspace, parsed.dry_run)
         else:
-            sync_external_resources(workspace, parsed.dry_run, config)
+            sync_external_resources(workspace, parsed.dry_run, ActionConfig())
             differences_found = False
 
         exit_code = 1 if differences_found else 0
-    except (AgentSyncError, OSError, RuntimeError, ValidationError) as exc:
+    except (AgentSyncError, OSError, ValidationError) as exc:
         logger.error("%s", exc)
         exit_code = 2
 

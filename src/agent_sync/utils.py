@@ -7,9 +7,9 @@ import tempfile
 from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, StringConstraints, ValidationError
 
 
 class AgentSyncError(ValueError):
@@ -18,6 +18,8 @@ class AgentSyncError(ValueError):
 
 COMMAND_TIMEOUT: Final[timedelta] = timedelta(minutes=5)
 SAFE_SLUG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+type Slug = Annotated[str, StringConstraints(pattern=SAFE_SLUG_PATTERN.pattern)]
 type TreeEntry = tuple[Literal["file", "directory", "link", "other"], bytes]
 
 
@@ -34,37 +36,48 @@ def escapes_base_directory(value: Path) -> bool:
 
 
 def run_command(
-    command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    command: list[str], *, directory: Path, environment: Mapping[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run one command to completion within the time limit and capture its output."""
+    """Run one command in a directory within the time limit and capture its output."""
 
     try:
         return subprocess.run(
             command,
-            cwd=cwd,
-            env=env,
+            cwd=directory,
+            env=environment,
             capture_output=True,
             text=True,
             check=False,
             timeout=COMMAND_TIMEOUT.total_seconds(),
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"`{' '.join(command)}` timed out after {COMMAND_TIMEOUT}") from exc
+    except subprocess.TimeoutExpired:
+        # A later argument can be a remote URL holding a token, and the original error quotes them all.
+        raise AgentSyncError(f"`{' '.join(command[:2])}` timed out after {COMMAND_TIMEOUT}") from None
 
 
-def load_json_model[T: BaseModel](
-    path: Path,
-    model: type[T],
-) -> T | None:
-    """Load and validate a typed JSON file when it exists."""
-
-    if not path.exists():
-        return None
-
-    raw = path.read_text(encoding="utf-8")
+def read_source_text(path: Path) -> str:
+    """Read one UTF-8 source file."""
 
     try:
-        value = json.loads(raw)
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise AgentSyncError(f"Source is not UTF-8 text: {path}: {exc}") from exc
+
+
+def list_source_files(directory: Path, suffix: str) -> list[Path]:
+    """List the files with one suffix in a source directory, none when the directory is absent."""
+
+    if not directory.exists(follow_symlinks=False):
+        return []
+
+    return sorted(path for path in directory.iterdir() if path.suffix == suffix)
+
+
+def load_json_model[T: BaseModel](path: Path, model: type[T]) -> T:
+    """Load and validate a typed JSON file."""
+
+    try:
+        value = json.loads(read_source_text(path))
     except json.JSONDecodeError as exc:
         raise AgentSyncError(f"Invalid JSON in {path}: {exc}") from exc
 
@@ -72,6 +85,12 @@ def load_json_model[T: BaseModel](
         return model.model_validate(value)
     except ValidationError as exc:
         raise AgentSyncError(f"Invalid source at {path}: {exc}") from exc
+
+
+def load_optional_json_model[T: BaseModel](path: Path, model: type[T]) -> T | None:
+    """Load and validate a typed JSON file when it exists."""
+
+    return load_json_model(path, model) if path.exists(follow_symlinks=False) else None
 
 
 def validate_slug(slug: str, source_path: Path) -> str:
@@ -93,6 +112,7 @@ def replace_tree(source: Path, destination: Path, current: Path | None) -> None:
     """Replace a directory from a sibling staging area, restoring the original on failure."""
 
     destination.parent.mkdir(parents=True, exist_ok=True)
+
     with tempfile.TemporaryDirectory(prefix=".agent-sync-stage-", dir=destination.parent) as stage_root:
         stage = Path(stage_root)
         replacement = stage / "replacement"
@@ -101,11 +121,13 @@ def replace_tree(source: Path, destination: Path, current: Path | None) -> None:
 
         if current is not None:
             os.replace(current, previous)
+
         try:
             os.replace(replacement, destination)
         except OSError:
             if current is not None:
                 os.replace(previous, current)
+
             raise
 
 
@@ -116,6 +138,7 @@ def snapshot_tree(directory: Path) -> dict[str, TreeEntry]:
         return {}
 
     entries: dict[str, TreeEntry] = {}
+
     for path in sorted(directory.rglob("*")):
         relative_path = str(path.relative_to(directory))
 

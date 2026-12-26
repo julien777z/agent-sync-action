@@ -8,7 +8,7 @@ from agent_sync.models.generation import GenerationContext
 from agent_sync.models.hooks import HookEvent, HooksConfig
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
-from agent_sync.workspace import agents_dir, output_root
+from agent_sync.workspace import output_root
 
 NATIVE_HOOK_EVENTS: Final[dict[HookEvent, HarnessAdapter[str]]] = {
     "SessionStart": HarnessAdapter(claude="SessionStart", cursor="sessionStart", codex="SessionStart"),
@@ -74,7 +74,6 @@ def generate_hook_files(context: GenerationContext, harness: Harness) -> list[Ge
             target_path=hooks_dir / source.relative_path,
             content=ensure_trailing_newline(source.content),
             artifact=ArtifactKind.HOOK,
-            source_path=source.path,
             harness=harness,
             executable=source.executable,
         )
@@ -89,7 +88,6 @@ def hook_registration(context: GenerationContext, harness: Harness, values: obje
         target_path=harness.root(output_root(context.workspace)) / "hooks.json",
         content=ensure_trailing_newline(json.dumps(values, indent=2)),
         artifact=ArtifactKind.HOOK,
-        source_path=agents_dir(context.workspace) / "hooks/hooks.json",
         harness=harness,
     )
 

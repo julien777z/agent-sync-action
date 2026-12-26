@@ -2,7 +2,6 @@ from typing import Final
 
 from agent_sync.document import render_front_matter
 from agent_sync.generation.notice import GENERATED_FILE_NOTICE
-from agent_sync.models.document import FrontMatterValues
 from agent_sync.models.generation import GenerationContext, RuleMirrorFormat
 from agent_sync.models.output import ArtifactKind, GeneratedFile, GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.utils import ensure_trailing_newline
@@ -33,9 +32,9 @@ def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[
         if not source.body or (source.front_matter.always_apply and not relocated):
             continue
 
-        values = FrontMatterValues.model_validate(
-            source.front_matter.model_dump(by_alias=True, exclude_none=True, exclude={"paths", "name"})
-        ).root
+        values = source.front_matter.model_dump(
+            by_alias=True, exclude_none=True, exclude={"paths", "name", "starlark"}
+        )
 
         if source.front_matter.paths is not None:
             values[rule_format.scope_key] = [*source.front_matter.scope_patterns]
@@ -45,7 +44,6 @@ def generate_rule_mirrors(context: GenerationContext, harness: Harness) -> list[
                 target_path=rules_dir / f"{source.slug}{rule_format.extension}",
                 content=render_front_matter(values, f"<!-- {GENERATED_FILE_NOTICE} -->\n\n{source.body}"),
                 artifact=ArtifactKind.RULE,
-                source_path=source.path,
                 harness=harness,
             )
         )
@@ -67,7 +65,6 @@ def generate_codex_rules(context: GenerationContext, harness: Harness) -> list[G
                 f"{source.front_matter.starlark.strip()}"
             ),
             artifact=ArtifactKind.RULE,
-            source_path=source.path,
             harness=harness,
         )
         for source in context.rules

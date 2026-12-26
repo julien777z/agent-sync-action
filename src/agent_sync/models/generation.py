@@ -3,7 +3,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter, SkillFrontMatter
+from agent_sync.models.document import AgentFrontMatter, RuleFrontMatter
 from agent_sync.models.hooks import HooksConfig
 from agent_sync.models.output import GeneratedOutput, Harness, HarnessAdapter
 from agent_sync.models.settings import SkillScriptCommand, SourceConfig
@@ -16,9 +16,7 @@ class SkillSource(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     slug: str
-    path: Path
     directory: Path
-    front_matter: SkillFrontMatter
 
 
 class AgentSource(BaseModel):
@@ -27,7 +25,6 @@ class AgentSource(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     slug: str
-    path: Path
     front_matter: AgentFrontMatter
     body: str
 
@@ -91,7 +88,7 @@ class CommandRuleFormat(BaseModel):
         description="Write an argument prefix and native decision as one or more native rules."
     )
 
-    skill_script: Callable[[SkillScriptCommand, Harness], str] | None = Field(
+    skill_script: Callable[[SkillScriptCommand], str] | None = Field(
         description="Name a skill script in a rule; None where no rule can match it wherever it is installed."
     )
 

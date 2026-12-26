@@ -1,36 +1,38 @@
 [project]
 name = "agent-sync-action"
-version = "0.0.0"
+version = "0.10.1"
 description = "Keep your AI coding assistants in sync from a single shared setup."
 authors = [{ name = "julien777z" }]
 license = "MIT"
 readme = "README.md"
-requires-python = ">=3.12,<4.0"
+requires-python = ">=3.12,<3.16"
 dependencies = [
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.15.0,<3",
     "pyyaml>=6.0.3",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "black>=26.5.1",
-    "polyfactory>=3.3.0",
     "pyright>=1.1.411",
+]
+test = [
+    "polyfactory>=3.3.0",
     "pytest>=9.1.1",
-    "pytest-asyncio>=1.4.0",
     "pytest-env>=1.8.6",
 ]
 
-[tool.poetry]
-packages = [{ include = "agent_sync", from = "src" }]
+[tool.uv]
+default-groups = ["dev", "test"]
+
+[tool.uv.build-backend]
+module-name = "agent_sync"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 env = [
     "GH_TOKEN=test-token",
@@ -39,16 +41,12 @@ env = [
 
 [tool.black]
 line-length = 110
-target-version = ["py312"]
 
 [tool.pyright]
 include = ["src", "tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-reportUnknownMemberType = "error"
-reportUnknownVariableType = "error"
-reportUnusedImport = "error"
 
 [build-system]
-requires = ["poetry-core>=2.0"]
-build-backend = "poetry.core.masonry.api"
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"

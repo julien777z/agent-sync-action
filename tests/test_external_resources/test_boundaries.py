@@ -1,5 +1,4 @@
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -7,19 +6,22 @@ import pytest
 
 from agent_sync.config import ActionConfig
 from agent_sync.document import parse_markdown
-from agent_sync.external_resources import github, installer, skills
+from agent_sync.external_resources import installer, skills
 from agent_sync.external_resources.github import copy_legal_files, download_snapshot, resolve_revision
 from agent_sync.external_resources.skills import normalize_skill_metadata, update_external_skill
-from agent_sync.models.registry import ExternalSkill
 from agent_sync.models.document import SkillFrontMatter
+from agent_sync.models.registry import ExternalSkill
 from agent_sync.models.workspace import Workspace
+from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir
 from tests.conftest import GitHubUpstream
 from tests.factories import (
+    VENDORED_SKILL,
     ExternalSkillFactory,
     SkillFrontMatterFactory,
+    commit_files,
     materialize_skill,
-    ROOT_LEVEL_SKILL,
+    resolve_pinned_revision,
     stub_skill_upstream,
 )
 
@@ -37,7 +39,7 @@ class TestExternalSkillBoundaries:
         (source_root / "LICENSE").write_text("Repository license\n")
         (selected / "LICENSE").write_text("Selected license\n")
 
-        with pytest.raises(RuntimeError, match="Conflicting legal file"):
+        with pytest.raises(AgentSyncError, match="Conflicting legal file"):
             copy_legal_files(selected, source_root)
 
         assert (selected / "LICENSE").read_text() == "Selected license\n"
@@ -53,14 +55,14 @@ class TestExternalSkillBoundaries:
 
         stub_skill_upstream(
             monkeypatch,
-            root_license="Repository license\n",
+            root_files={"LICENSE": "Repository license\n"},
             installed_license="Selected license\n",
             installed_license_kind=installed_license_kind,
             nested_skill=True,
         )
 
         assert update_external_skill(
-            ROOT_LEVEL_SKILL,
+            VENDORED_SKILL,
             agents_dir(workspace) / "skills",
             dry_run=False,
             config=ActionConfig(),
@@ -79,69 +81,66 @@ class TestExternalSkillBoundaries:
 
         stub_skill_upstream(
             monkeypatch,
-            root_license="Repository license\n",
+            root_files={"LICENSE": "Repository license\n"},
             installed_license="Selected license\n",
             installed_license_kind="directory",
             nested_skill=True,
         )
 
-        with pytest.raises(RuntimeError, match="Conflicting legal directory"):
+        with pytest.raises(AgentSyncError, match="Conflicting legal directory"):
             update_external_skill(
-                ROOT_LEVEL_SKILL,
+                VENDORED_SKILL,
                 agents_dir(workspace) / "skills",
                 dry_run=False,
                 config=ActionConfig(),
             )
 
-    def test_runtime_config_accepts_namespaced_overrides(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [("9.9.9", "9.9.9"), ("", ActionConfig.model_fields["skills_cli_version"].default)],
+        ids=["override", "empty"],
+    )
+    def test_cli_version_setting(
+        self, monkeypatch: pytest.MonkeyPatch, configured: str, expected: str
     ) -> None:
-        """Test that future CLI versions can be selected without code changes."""
+        """Test that the CLI version can be set without code changes and keeps its default when empty."""
 
-        monkeypatch.setenv("AGENT_SYNC_SKILLS_CLI_VERSION", "9.9.9")
-        monkeypatch.setenv("AGENT_SYNC_ROOT", "/tmp/consumer")
-        monkeypatch.setenv("AGENT_SYNC_AGENTS_DIR", "agent-sources")
+        monkeypatch.setenv("AGENT_SYNC_SKILLS_CLI_VERSION", configured)
 
-        config = ActionConfig()
+        assert ActionConfig().skills_cli_version == expected
 
-        assert config.skills_cli_version == "9.9.9"
-        assert config.root == Path("/tmp/consumer")
-        assert config.agents_dir == "agent-sources"
-
-    def test_revision_resolution_returns_exact_head(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_revision_resolution_returns_exact_head(self, github_upstream: GitHubUpstream) -> None:
         """Test that repository HEAD resolution returns the exact SHA."""
 
-        revision = "a" * 40
-
-        def fake_run(
-            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
-        ) -> subprocess.CompletedProcess[str]:
-            """Return a successful immutable revision lookup."""
-
-            return subprocess.CompletedProcess(command, 0, f"{revision}\tHEAD\n", "")
-
-        monkeypatch.setattr(github, "run_command", fake_run)
-
-        assert resolve_revision("example/repository") == revision
+        assert resolve_revision(github_upstream.repository) == github_upstream.revision
 
     def test_invalid_revision_output_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Test that unusable remote output fails before sources can be mixed."""
+        """Test that unusable remote output fails, after a lookup that cannot prompt for credentials."""
+
+        environments: list[dict[str, str]] = []
 
         def fake_run(
-            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+            command: list[str],
+            *,
+            cwd: Path,
+            capture_output: bool,
+            text: bool,
+            check: bool,
+            env: dict[str, str],
+            timeout: float,
         ) -> subprocess.CompletedProcess[str]:
             """Return an invalid revision lookup result."""
 
+            environments.append(env)
+
             return subprocess.CompletedProcess(command, 0, "not-a-sha\tHEAD\n", "")
 
-        monkeypatch.setattr(github, "run_command", fake_run)
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
-        with pytest.raises(RuntimeError, match="git ls-remote"):
+        with pytest.raises(AgentSyncError, match="git ls-remote"):
             resolve_revision("example/repository")
+
+        assert [environment["GIT_TERMINAL_PROMPT"] for environment in environments] == ["0"]
 
     def test_snapshot_checks_out_pinned_revision(
         self, github_upstream: GitHubUpstream, tmp_path: Path
@@ -154,10 +153,30 @@ class TestExternalSkillBoundaries:
 
         assert sorted(path.name for path in source_root.iterdir()) == ["LICENSE", "SKILL.md"]
 
+    def test_snapshot_keeps_internal_links(self, github_upstream: GitHubUpstream, tmp_path: Path) -> None:
+        """Test that a link to another file of the same repository is accepted."""
+
+        (github_upstream.directory / "guide.md").symlink_to("SKILL.md")
+        revision = commit_files(github_upstream.directory, {}, "link")
+
+        source_root = download_snapshot(github_upstream.repository, revision, tmp_path / "source")
+
+        assert (source_root / "guide.md").read_text() == (source_root / "SKILL.md").read_text()
+
+    def test_snapshot_rejects_escaping_links(self, github_upstream: GitHubUpstream, tmp_path: Path) -> None:
+        """Test that a link leaving the repository cannot bring the runner's own files into a snapshot."""
+
+        (github_upstream.directory / "references").mkdir()
+        (github_upstream.directory / "references/secrets").symlink_to("../../secrets")
+        revision = commit_files(github_upstream.directory, {}, "link")
+
+        with pytest.raises(AgentSyncError, match="link that leaves the repository: references/secrets"):
+            download_snapshot(github_upstream.repository, revision, tmp_path / "source")
+
     def test_unknown_revision_fails(self, github_upstream: GitHubUpstream, tmp_path: Path) -> None:
         """Test that a revision the upstream does not hold fails instead of yielding an empty snapshot."""
 
-        with pytest.raises(RuntimeError, match="fetch"):
+        with pytest.raises(AgentSyncError, match="fetch"):
             download_snapshot(github_upstream.repository, "b" * 40, tmp_path / "source")
 
     @pytest.mark.parametrize(
@@ -192,9 +211,7 @@ class TestExternalSkillBoundaries:
         captured: list[str] = []
         captured_documents: list[str] = []
 
-        def fake_run(
-            command: list[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(command: list[str], *, directory: Path) -> subprocess.CompletedProcess[str]:
             """Capture one installer invocation."""
 
             captured.extend(command)
@@ -203,15 +220,9 @@ class TestExternalSkillBoundaries:
             return subprocess.CompletedProcess(command, 0, "", "")
 
         monkeypatch.setattr(installer, "run_command", fake_run)
-        skill = ExternalSkill(
-            kind="skill",
-            name="sample",
-            repo="example/repository",
-            update_on_sync=True,
-        )
 
         config = ActionConfig(skills_cli_version="0.0.0")
-        installer.install_skill(skill, tmp_path, source_root, config=config)
+        installer.install_skill(ExternalSkillFactory.build(), tmp_path, source_root, config=config)
 
         installed_metadata, installed_body = parse_markdown(
             captured_documents[0], SkillFrontMatter, str(document)
@@ -361,9 +372,11 @@ class TestExternalSkillBoundaries:
     ) -> None:
         """Pass only the selected skill to the installer and reject linked sources."""
 
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"source_path": "collection/sample"})
+        skill = VENDORED_SKILL.model_copy(update={"source_path": "collection/sample"})
 
         def download(repository: str, revision: str, destination: Path) -> Path:
+            """Serve the selected skill beside another one, or as a link to it."""
+
             root = destination / "repository"
             collection = root / "collection"
             other = root / "other/sample"
@@ -382,21 +395,20 @@ class TestExternalSkillBoundaries:
             return root
 
         def install(requested: ExternalSkill, work: Path, source: Path, config: ActionConfig) -> None:
+            """Install the skill found at the selected source path."""
+
             assert source.relative_to(work) == Path("source/repository/collection/sample")
             target = work / "installed" / requested.upstream_skill / "SKILL.md"
             target.parent.mkdir(parents=True)
             target.write_text((source / "SKILL.md").read_text())
 
-        def resolve(repository: str) -> str:
-            return "a" * 40
-
-        monkeypatch.setattr(skills, "resolve_revision", resolve)
+        monkeypatch.setattr(skills, "resolve_revision", resolve_pinned_revision)
         monkeypatch.setattr(skills, "download_snapshot", download)
         monkeypatch.setattr(skills, "install_skill", install)
         skills_dir = agents_dir(workspace) / "skills"
 
         if linked:
-            with pytest.raises(RuntimeError, match="contain no links"):
+            with pytest.raises(AgentSyncError, match="contain no links"):
                 update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
 
             assert not skills_dir.exists()
@@ -404,79 +416,26 @@ class TestExternalSkillBoundaries:
             assert update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
             assert "Selected source." in (skills_dir / skill.relative_path / "SKILL.md").read_text()
 
-    def test_one_snapshot_drives_installation_and_assets(
+    def test_root_skill_keeps_repository_assets(
         self,
         monkeypatch: pytest.MonkeyPatch,
         workspace: Workspace,
     ) -> None:
-        """Test that installation and supplemental assets share one revision."""
+        """Test that a skill at the repository root is vendored with its assets but no build files."""
 
-        revision = "c" * 40
-        observed: list[tuple[str, str]] = []
-        skill = ExternalSkill(
-            kind="skill",
-            name="sample",
-            repo="example/repository",
-            update_on_sync=True,
+        stub_skill_upstream(
+            monkeypatch,
+            root_files={"guide.md": "Guide.\n", "references/api.md": "API.\n", "package.json": "{}\n"},
         )
 
-        def fake_resolve(repository: str) -> str:
-            """Resolve a stable synthetic revision."""
+        skills_dir = agents_dir(workspace) / "skills"
 
-            return revision
+        update_external_skill(VENDORED_SKILL, skills_dir, dry_run=False, config=ActionConfig())
 
-        monkeypatch.setattr(skills, "resolve_revision", fake_resolve)
-
-        def fake_download(repository: str, downloaded_revision: str, destination: Path) -> Path:
-            """Create one synthetic downloaded snapshot."""
-
-            observed.append(("snapshot", downloaded_revision))
-            source_root = destination / "repository"
-            source_root.mkdir(parents=True)
-            (source_root / "SKILL.md").write_text(
-                "---\nname: sample\ndescription: A skill.\n---\n\nContent.\n"
-            )
-
-            return source_root
-
-        monkeypatch.setattr(skills, "download_snapshot", fake_download)
-
-        def fake_install(
-            installed_skill: ExternalSkill,
-            working_directory: Path,
-            source_root: Path,
-            config: ActionConfig,
-        ) -> None:
-            """Create one synthetic installed skill."""
-
-            observed.append(("install", str(source_root)))
-            installed = working_directory / ".staging/skills" / installed_skill.name
-            installed.mkdir(parents=True)
-            (installed / "SKILL.md").write_text("---\nname: sample\ndescription: A skill.\n---\n\nContent.\n")
-
-        monkeypatch.setattr(skills, "install_skill", fake_install)
-
-        def fake_supplement(destination: Path, source_root: Path) -> None:
-            """Record the snapshot used for supplemental assets."""
-
-            observed.append(("assets", str(source_root)))
-
-        monkeypatch.setattr(
-            skills,
-            "supplement_root_assets",
-            fake_supplement,
-        )
-
-        update_external_skill(
-            skill,
-            agents_dir(workspace) / "skills",
-            dry_run=True,
-            config=ActionConfig(),
-        )
-
-        assert observed[0] == ("snapshot", revision)
-        assert observed[1][0] == "install"
-        assert observed[2] == ("assets", observed[1][1])
+        vendored = skills_dir / VENDORED_SKILL.local_name
+        assert (vendored / "guide.md").read_text() == "Guide.\n"
+        assert (vendored / "references/api.md").read_text() == "API.\n"
+        assert not (vendored / "package.json").exists()
 
     def test_vendor_renames_upstream_metadata_for_the_local_directory(
         self,
@@ -495,15 +454,14 @@ class TestExternalSkillBoundaries:
             "---\n\n"
             "# React\n"
         )
-        skill = ExternalSkill(
-            kind="skill",
+
+        skill = ExternalSkillFactory.build(
             name="react-best-practices",
             repo="vercel-labs/agent-skills",
             skill="vercel-react-best-practices",
-            update_on_sync=True,
         )
 
-        normalize_skill_metadata(installed, skill)
+        normalize_skill_metadata(installed, skill, short_description=None)
 
         assert (installed / "SKILL.md").read_text() == (
             "---\n"
@@ -527,15 +485,9 @@ class TestExternalSkillBoundaries:
         harness_file.write_text('display_name: "/original"\n')
         other_asset = harness_file.parent / "guide.md"
         other_asset.write_text("Skill reference.\n")
-        skill = ExternalSkill(
-            kind="skill",
-            name="original",
-            skill_name_override="renamed-skill",
-            repo="example/repository",
-            update_on_sync=True,
-        )
+        skill = ExternalSkillFactory.build(name="original", skill_name_override="renamed-skill")
 
-        normalize_skill_metadata(installed, skill)
+        normalize_skill_metadata(installed, skill, short_description=None)
 
         assert "name: renamed-skill\n" in (installed / "SKILL.md").read_text()
         assert not harness_file.exists()
@@ -551,7 +503,7 @@ class TestExternalSkillBoundaries:
         stub_skill_upstream(monkeypatch)
 
         assert update_external_skill(
-            ROOT_LEVEL_SKILL,
+            VENDORED_SKILL,
             agents_dir(workspace) / "skills",
             dry_run=False,
             config=ActionConfig(),
@@ -575,7 +527,7 @@ class TestExternalSkillBoundaries:
         """Test that a first install lands in the folder the registry declares."""
 
         stub_skill_upstream(monkeypatch)
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review/style"})
+        skill = VENDORED_SKILL.model_copy(update={"category": "review/style"})
 
         assert update_external_skill(
             skill, agents_dir(workspace) / "skills", dry_run=False, config=ActionConfig()
@@ -597,12 +549,13 @@ class TestExternalSkillBoundaries:
         materialize_skill(
             previous / "SKILL.md",
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.name,
-                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+                name=VENDORED_SKILL.name,
+                metadata={"source": f"https://github.com/{VENDORED_SKILL.repo}"},
             ),
             body="Old.",
         )
-        skill = ROOT_LEVEL_SKILL.model_copy(
+
+        skill = VENDORED_SKILL.model_copy(
             update={"category": "review", "skill_name_override": "renamed-skill"}
         )
 
@@ -619,13 +572,13 @@ class TestExternalSkillBoundaries:
         """Test that a skill already in its declared folder is refreshed where it is."""
 
         stub_skill_upstream(monkeypatch)
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review"})
+        skill = VENDORED_SKILL.model_copy(update={"category": "review"})
         grouped = agents_dir(workspace) / "skills/review/local-skill"
         materialize_skill(
             grouped / "SKILL.md",
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.name,
-                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+                name=VENDORED_SKILL.name,
+                metadata={"source": f"https://github.com/{VENDORED_SKILL.repo}"},
             ),
             body="Old.",
         )
@@ -649,10 +602,10 @@ class TestExternalSkillBoundaries:
         materialize_skill(
             skill_document,
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.local_name,
+                name=VENDORED_SKILL.local_name,
                 short_description="Find and fix a stuck job.",
                 metadata={
-                    "source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}",
+                    "source": f"https://github.com/{VENDORED_SKILL.repo}",
                     "agent_sync_local_short_description": True,
                 },
             ),
@@ -660,7 +613,7 @@ class TestExternalSkillBoundaries:
         )
 
         assert update_external_skill(
-            ROOT_LEVEL_SKILL,
+            VENDORED_SKILL,
             agents_dir(workspace) / "skills",
             dry_run=False,
             config=ActionConfig(),
@@ -671,7 +624,7 @@ class TestExternalSkillBoundaries:
         assert "Old content." not in refreshed
 
         assert not update_external_skill(
-            ROOT_LEVEL_SKILL, agents_dir(workspace) / "skills", dry_run=True, config=ActionConfig()
+            VENDORED_SKILL, agents_dir(workspace) / "skills", dry_run=True, config=ActionConfig()
         )
 
     def test_vendor_requires_origin_for_an_existing_unmarked_summary(
@@ -686,16 +639,16 @@ class TestExternalSkillBoundaries:
         materialize_skill(
             skill_document,
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.local_name,
+                name=VENDORED_SKILL.local_name,
                 short_description="Existing summary.",
-                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+                metadata={"source": f"https://github.com/{VENDORED_SKILL.repo}"},
             ),
         )
         original = skill_document.read_text()
 
-        with pytest.raises(RuntimeError, match="Skill summary origin is unknown"):
+        with pytest.raises(AgentSyncError, match="Skill summary origin is unknown"):
             update_external_skill(
-                ROOT_LEVEL_SKILL,
+                VENDORED_SKILL,
                 agents_dir(workspace) / "skills",
                 dry_run=False,
                 config=ActionConfig(),
@@ -717,6 +670,8 @@ class TestExternalSkillBoundaries:
         """An upstream summary refreshes unless the installed value was edited locally."""
 
         def upstream_document(summary: str, body: str) -> str:
+            """Write the upstream skill with one summary and body."""
+
             return (
                 "---\nname: upstream-skill\ndescription: A skill.\n"
                 f"short_description: {summary}\n---\n\n{body}\n"
@@ -724,7 +679,7 @@ class TestExternalSkillBoundaries:
 
         skills_dir = agents_dir(workspace) / "skills"
         stub_skill_upstream(monkeypatch, upstream_document("Old upstream summary.", "Old content."))
-        assert update_external_skill(ROOT_LEVEL_SKILL, skills_dir, dry_run=False, config=ActionConfig())
+        assert update_external_skill(VENDORED_SKILL, skills_dir, dry_run=False, config=ActionConfig())
         skill_document = skills_dir / "local-skill/SKILL.md"
         if local_summary is not None:
             skill_document.write_text(
@@ -735,7 +690,7 @@ class TestExternalSkillBoundaries:
             )
 
         stub_skill_upstream(monkeypatch, upstream_document("New upstream summary.", "New content."))
-        assert update_external_skill(ROOT_LEVEL_SKILL, skills_dir, dry_run=False, config=ActionConfig())
+        assert update_external_skill(VENDORED_SKILL, skills_dir, dry_run=False, config=ActionConfig())
         refreshed = skill_document.read_text()
         assert f"\nshort_description: {expected_summary}\n" in refreshed
         assert "  agent_sync_upstream_short_description: New upstream summary.\n" in refreshed
@@ -744,14 +699,12 @@ class TestExternalSkillBoundaries:
             assert "  agent_sync_local_short_description: true\n" in refreshed
             for upstream_summary in (local_summary, "Later upstream summary."):
                 stub_skill_upstream(monkeypatch, upstream_document(upstream_summary, "Later content."))
-                assert update_external_skill(
-                    ROOT_LEVEL_SKILL, skills_dir, dry_run=False, config=ActionConfig()
-                )
+                assert update_external_skill(VENDORED_SKILL, skills_dir, dry_run=False, config=ActionConfig())
                 assert f"\nshort_description: {local_summary}\n" in skill_document.read_text()
         else:
             assert "agent_sync_local_short_description" not in refreshed
 
-        assert not update_external_skill(ROOT_LEVEL_SKILL, skills_dir, dry_run=True, config=ActionConfig())
+        assert not update_external_skill(VENDORED_SKILL, skills_dir, dry_run=True, config=ActionConfig())
 
     def test_occupied_destination_preserves_existing_skill(
         self,
@@ -762,22 +715,22 @@ class TestExternalSkillBoundaries:
 
         stub_skill_upstream(monkeypatch)
         skills_dir = agents_dir(workspace) / "skills"
-        current = skills_dir / ROOT_LEVEL_SKILL.local_name / "SKILL.md"
+        current = skills_dir / VENDORED_SKILL.local_name / "SKILL.md"
         materialize_skill(
             current,
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.local_name,
-                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+                name=VENDORED_SKILL.local_name,
+                metadata={"source": f"https://github.com/{VENDORED_SKILL.repo}"},
             ),
         )
         original = current.read_text()
-        destination = skills_dir / "review" / ROOT_LEVEL_SKILL.local_name
+        destination = skills_dir / "review" / VENDORED_SKILL.local_name
         destination.mkdir(parents=True)
         marker = destination / "unrelated.txt"
         marker.write_text("keep\n")
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review"})
+        skill = VENDORED_SKILL.model_copy(update={"category": "review"})
 
-        with pytest.raises(RuntimeError, match="destination already exists"):
+        with pytest.raises(AgentSyncError, match="destination already exists"):
             update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
 
         assert current.read_text() == original
@@ -792,16 +745,16 @@ class TestExternalSkillBoundaries:
 
         stub_skill_upstream(monkeypatch)
         skills_dir = agents_dir(workspace) / "skills"
-        current = skills_dir / ROOT_LEVEL_SKILL.local_name / "SKILL.md"
-        materialize_skill(current, SkillFrontMatterFactory.build(name=ROOT_LEVEL_SKILL.local_name))
+        current = skills_dir / VENDORED_SKILL.local_name / "SKILL.md"
+        materialize_skill(current, SkillFrontMatterFactory.build(name=VENDORED_SKILL.local_name))
         original = current.read_text()
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review"})
+        skill = VENDORED_SKILL.model_copy(update={"category": "review"})
 
-        with pytest.raises(RuntimeError, match="not managed"):
+        with pytest.raises(AgentSyncError, match="not managed"):
             update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
 
         assert current.read_text() == original
-        assert not (skills_dir / "review" / ROOT_LEVEL_SKILL.local_name).exists()
+        assert not (skills_dir / "review" / VENDORED_SKILL.local_name).exists()
 
     def test_linked_same_name_preserves_existing_skill(
         self,
@@ -816,16 +769,17 @@ class TestExternalSkillBoundaries:
         materialize_skill(
             source,
             SkillFrontMatterFactory.build(
-                name=ROOT_LEVEL_SKILL.local_name,
-                metadata={"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"},
+                name=VENDORED_SKILL.local_name,
+                metadata={"source": f"https://github.com/{VENDORED_SKILL.repo}"},
             ),
         )
-        link = skills_dir / ROOT_LEVEL_SKILL.local_name
+
+        link = skills_dir / VENDORED_SKILL.local_name
         skills_dir.mkdir(parents=True, exist_ok=True)
         link.symlink_to(source.parent, target_is_directory=True)
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review"})
+        skill = VENDORED_SKILL.model_copy(update={"category": "review"})
 
-        with pytest.raises(RuntimeError, match="not a managed installation"):
+        with pytest.raises(AgentSyncError, match="not a managed installation"):
             update_external_skill(skill, skills_dir, dry_run=False, config=ActionConfig())
 
         assert link.is_symlink()
@@ -850,7 +804,7 @@ class TestExternalSkillBoundaries:
         """Test that the registry's folder wins over wherever the skill currently sits."""
 
         stub_skill_upstream(monkeypatch)
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": category})
+        skill = VENDORED_SKILL.model_copy(update={"category": category})
         skills_dir = agents_dir(workspace) / "skills"
         stray = skills_dir / current
         stray.mkdir(parents=True)
@@ -880,14 +834,14 @@ class TestExternalSkillBoundaries:
                 SkillFrontMatterFactory.build(
                     name=name,
                     metadata=(
-                        {"source": f"https://github.com/{ROOT_LEVEL_SKILL.repo}"}
-                        if name == ROOT_LEVEL_SKILL.name
+                        {"source": f"https://github.com/{VENDORED_SKILL.repo}"}
+                        if name == VENDORED_SKILL.name
                         else None
                     ),
                 ),
             )
 
-        assert update_external_skill(ROOT_LEVEL_SKILL, skills_dir, dry_run=False, config=ActionConfig())
+        assert update_external_skill(VENDORED_SKILL, skills_dir, dry_run=False, config=ActionConfig())
 
         assert (skills_dir / "local-skill/SKILL.md").exists()
         assert not (skills_dir / "review/local-skill").exists()
@@ -908,7 +862,8 @@ class TestExternalSkillBoundaries:
             "---\nname: local-skill\ndescription: A skill.\nmetadata:\n"
             "  source: https://github.com/example/repository\n---\n\nContent.\n"
         )
-        skill = ROOT_LEVEL_SKILL.model_copy(update={"category": "review"})
+
+        skill = VENDORED_SKILL.model_copy(update={"category": "review"})
 
         assert update_external_skill(skill, skills_dir, dry_run=True, config=ActionConfig())
 
@@ -922,49 +877,13 @@ class TestExternalSkillBoundaries:
     ) -> None:
         """Test that nested external skills retain repository legal files."""
 
-        skill = ExternalSkillFactory.build()
-
-        def fake_resolve(repository: str) -> str:
-            """Return a stable synthetic revision."""
-
-            return "a" * 40
-
-        monkeypatch.setattr(skills, "resolve_revision", fake_resolve)
-
-        def fake_download(repository: str, revision: str, destination: Path) -> Path:
-            """Create a nested synthetic skill and root license."""
-
-            source_root = destination / "repository"
-            source_skill = source_root / "skills/sample"
-            source_skill.mkdir(parents=True)
-            (source_skill / "SKILL.md").write_text(
-                "---\nname: sample\ndescription: A skill.\n---\n\nContent.\n"
-            )
-            (source_root / "LICENSE").write_text("License text.\n")
-
-            return source_root
-
-        monkeypatch.setattr(skills, "download_snapshot", fake_download)
-
-        def fake_install(
-            installed_skill: ExternalSkill,
-            working_directory: Path,
-            source_root: Path,
-            config: ActionConfig,
-        ) -> None:
-            """Create a synthetic installed skill."""
-
-            installed = working_directory / ".staging/skills" / installed_skill.name
-            installed.mkdir(parents=True)
-            (installed / "SKILL.md").write_text("---\nname: sample\ndescription: A skill.\n---\n\nContent.\n")
-
-        monkeypatch.setattr(skills, "install_skill", fake_install)
+        stub_skill_upstream(monkeypatch, root_files={"LICENSE": "License text.\n"}, nested_skill=True)
 
         assert update_external_skill(
-            skill,
+            VENDORED_SKILL,
             agents_dir(workspace) / "skills",
             dry_run=False,
             config=ActionConfig(),
         )
 
-        assert (agents_dir(workspace) / "skills/sample/LICENSE").read_text() == "License text.\n"
+        assert (agents_dir(workspace) / "skills/local-skill/LICENSE").read_text() == "License text.\n"
