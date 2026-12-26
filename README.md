@@ -345,7 +345,7 @@ path, anywhere the agent can reach, can have it run without a prompt.
 Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
 so neither gets a rule for a skill script.
 
-## External Skills
+## External Resources
 
 To add an external skill, find it on [skills.sh](https://www.skills.sh/), then add it to
 `.agents/external_resources.json`. Use its source repository and upstream slug, choose the local skill
