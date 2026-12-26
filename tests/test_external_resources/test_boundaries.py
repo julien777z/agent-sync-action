@@ -127,6 +127,7 @@ class TestExternalSkillBoundaries:
             text: bool,
             check: bool,
             env: dict[str, str],
+            timeout: float,
         ) -> subprocess.CompletedProcess[str]:
             """Return an invalid revision lookup result."""
 
@@ -210,14 +211,7 @@ class TestExternalSkillBoundaries:
         captured: list[str] = []
         captured_documents: list[str] = []
 
-        def fake_run(
-            command: list[str],
-            *,
-            cwd: Path,
-            capture_output: bool,
-            text: bool,
-            check: bool,
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(command: list[str], *, directory: Path) -> subprocess.CompletedProcess[str]:
             """Capture one installer invocation."""
 
             captured.extend(command)
@@ -225,7 +219,7 @@ class TestExternalSkillBoundaries:
 
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        monkeypatch.setattr(installer.subprocess, "run", fake_run)
+        monkeypatch.setattr(installer, "run_command", fake_run)
 
         config = ActionConfig(skills_cli_version="0.0.0")
         installer.install_skill(ExternalSkillFactory.build(), tmp_path, source_root, config=config)

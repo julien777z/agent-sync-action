@@ -36,4 +36,3 @@ jobs:
         uses: ./
         with:
           dry-run: "true"
-          refresh-external-resources: "true"

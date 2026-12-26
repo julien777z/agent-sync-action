@@ -6,10 +6,9 @@ from typing import Final
 from agent_sync.config import ActionConfig
 from agent_sync.external_resources.directories import directory_destination, update_external_directory
 from agent_sync.external_resources.skills import update_external_skill
-from agent_sync.git import run_git
 from agent_sync.models.registry import ExternalDirectory, ExternalSkill, ResourcesRegistry
 from agent_sync.models.workspace import Workspace
-from agent_sync.utils import load_optional_json_model
+from agent_sync.utils import AgentSyncError, load_optional_json_model
 from agent_sync.workspace import SKILLS_DIRNAME, agents_dir
 
 logger = logging.getLogger(__name__)
@@ -48,29 +47,6 @@ def vendored_directories(workspace: Workspace) -> list[Path]:
     ]
 
 
-def registry_changed(workspace: Workspace, before: str) -> bool:
-    """Report whether the registry differs from an earlier revision, or that revision is unavailable."""
-
-    registry = agents_dir(workspace) / EXTERNAL_RESOURCES_FILENAME
-    commit = ("cat-file", "-e", f"{before}^{{commit}}")
-
-    if run_git(*commit, directory=workspace.root, expected=(0, 1, 128)).returncode != 0:
-        fetched = run_git(
-            "fetch", "--depth=1", "origin", before, directory=workspace.root, expected=(0, 1, 128)
-        )
-
-        if fetched.returncode != 0:
-            logger.info("Earlier revision %s is unavailable: %s", before, fetched.stderr.strip())
-
-            return registry.exists()
-
-    compared = run_git(
-        "diff", "--quiet", before, "HEAD", "--", str(registry), directory=workspace.root, expected=(0, 1)
-    )
-
-    return compared.returncode == 1
-
-
 def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionConfig) -> None:
     """Update all registered external resources from their upstream sources."""
 
@@ -82,14 +58,23 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
         return
 
     changed_count = 0
+    failures: list[str] = []
 
     for resource in updatable_resources:
-        if isinstance(resource, ExternalSkill):
-            changed = update_external_skill(resource, agents_dir(workspace) / SKILLS_DIRNAME, dry_run, config)
-            name = resource.local_name
-        else:
-            changed = update_external_directory(workspace, resource, dry_run)
-            name = resource.name
+        name = resource.local_name if isinstance(resource, ExternalSkill) else resource.name
+
+        try:
+            if isinstance(resource, ExternalSkill):
+                changed = update_external_skill(
+                    resource, agents_dir(workspace) / SKILLS_DIRNAME, dry_run, config
+                )
+            else:
+                changed = update_external_directory(workspace, resource, dry_run)
+        except (OSError, ValueError) as exc:
+            logger.exception("  %s (%s): failed", name, resource.repo)
+            failures.append(f"{name}: {exc}")
+
+            continue
 
         status = ResourceUpdateStatus.UNCHANGED
 
@@ -103,3 +88,9 @@ def sync_external_resources(workspace: Workspace, dry_run: bool, config: ActionC
         logger.info("%d of %d external resource(s) would change.", changed_count, len(updatable_resources))
     else:
         logger.info("%d of %d external resource(s) changed.", changed_count, len(updatable_resources))
+
+    if failures:
+        raise AgentSyncError(
+            f"{len(failures)} of {len(updatable_resources)} external resource(s) failed:\n"
+            + "\n".join(failures)
+        )

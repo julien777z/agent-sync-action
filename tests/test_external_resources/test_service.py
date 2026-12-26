@@ -1,12 +1,16 @@
 import logging
+import re
+from pathlib import Path
 
 import pytest
 
 from agent_sync.config import ActionConfig
+from agent_sync.external_resources import sync
 from agent_sync.external_resources.sync import sync_external_resources
-from agent_sync.models.registry import ResourcesRegistry
+from agent_sync.models.registry import ExternalSkill, ResourcesRegistry
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
+from agent_sync.utils import AgentSyncError
 from agent_sync.workspace import agents_dir, output_root
 from tests.factories import (
     VENDORED_SKILL,
@@ -87,3 +91,47 @@ class TestExternalSkillService:
         sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
         assert local_skill.read_text() == "local\n"
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            AgentSyncError("unreachable"),
+            OSError("disk full"),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+        ],
+        ids=["fetch", "filesystem", "encoding"],
+    )
+    def test_failed_resource_leaves_the_others_updating(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        workspace: Workspace,
+        error: Exception,
+    ) -> None:
+        """Test that resources after a failed one still update before the failure is raised."""
+
+        failing = ExternalSkillFactory.build()
+        materialize_registry(
+            agents_dir(workspace) / "external_resources.json",
+            ResourcesRegistry(resources=[failing, VENDORED_SKILL]),
+        )
+
+        stub_skill_upstream(monkeypatch)
+
+        update_skill = sync.update_external_skill
+
+        def fail_first_skill(
+            skill: ExternalSkill, skills_dir: Path, dry_run: bool, config: ActionConfig
+        ) -> bool:
+            """Fail the first registered skill and update the rest."""
+
+            if skill == failing:
+                raise error
+
+            return update_skill(skill, skills_dir, dry_run, config)
+
+        monkeypatch.setattr(sync, "update_external_skill", fail_first_skill)
+
+        with pytest.raises(AgentSyncError, match=re.escape(f"{failing.name}: {error}")):
+            sync_external_resources(workspace, dry_run=False, config=ActionConfig())
+
+        assert (agents_dir(workspace) / "skills" / VENDORED_SKILL.local_name / "SKILL.md").is_file()

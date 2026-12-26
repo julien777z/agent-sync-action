@@ -1,7 +1,6 @@
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Final
@@ -49,10 +48,6 @@ class TestAction:
                 "description": "Token used to commit and push changes (or open a pull request).",
                 "default": "${{ github.token }}",
             },
-            "refresh-external-resources": {
-                "description": "Force vendoring external skills and resources from the registry before mirroring.",
-                "default": "false",
-            },
             "skills-cli-version": {
                 "description": (
                     "Version of the skills CLI used to update external skills; empty uses the version "
@@ -79,8 +74,8 @@ class TestAction:
             },
             "dry-run": {
                 "description": (
-                    "Report changes without writing; harness mirror drift fails while external updates "
-                    "remain informational."
+                    "Report changes without writing; harness mirror drift and external resources that "
+                    "cannot be fetched fail, while available external updates are informational."
                 ),
                 "default": "false",
             },
@@ -115,48 +110,6 @@ class TestAction:
         action_text = Path("action.yml").read_text(encoding="utf-8")
 
         assert 'python "$GITHUB_ACTION_PATH/.github/scripts/persist_changes.py"' in action_text
-
-    @pytest.mark.parametrize(
-        ("before", "updated", "enabled"),
-        [
-            ("HEAD~1", ".agents/external_resources.json", "true"),
-            ("HEAD~1", "README.md", "false"),
-            ("0" * 40, ".agents/external_resources.json", "true"),
-            ("b" * 40, ".agents/external_resources.json", "true"),
-            ("b" * 40, "README.md", "false"),
-        ],
-        ids=["changed", "unchanged", "new-branch", "unavailable-revision", "unavailable-without-registry"],
-    )
-    def test_refresh_detects_registry_changes(
-        self, tmp_path: Path, before: str, updated: str, enabled: str
-    ) -> None:
-        """Test that a push refreshes resources when its registry changed or cannot be compared."""
-
-        subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
-        commit_files(tmp_path, {"README.md": "Example\n"}, "initial")
-        commit_files(tmp_path, {updated: '{"resources":[]}\n'}, "update")
-
-        output = tmp_path / "action-output"
-
-        subprocess.run(
-            [
-                sys.executable,
-                str(Path(".github/scripts/refresh_external_resources.py").resolve()),
-                "--force",
-                "false",
-                "--event",
-                "push",
-                "--before",
-                before,
-                "--agents-dir",
-                "./.agents",
-            ],
-            cwd=tmp_path,
-            env={**os.environ, "GITHUB_OUTPUT": str(output)},
-            check=True,
-        )
-
-        assert output.read_text() == f"enabled={enabled}\n"
 
     def test_push_access_clears_included_token(
         self, persist_script: ModuleType, racing_sync_checkout: RacingSyncCheckout, tmp_path: Path
@@ -311,20 +264,30 @@ class TestAction:
 
         assert "uv run --locked python -m agent_sync mirror-harnesses" in workflow_text
         assert "uses: ./" in workflow_text
-        assert 'refresh-external-resources: "true"' in workflow_text
 
-    def test_sets_up_node_when_vendoring_may_run(self) -> None:
-        """Test that Node setup covers initial and post-rebase vendoring."""
+    def test_reads_the_node_version_from_the_version_file(self) -> None:
+        """Test that Node setup uses the action's own version file."""
 
         steps = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
         node_steps = [step for step in steps if step.get("uses", "").startswith("actions/setup-node@")]
 
-        assert [(step["if"], step["with"]) for step in node_steps] == [
-            (
-                "${{ steps.refresh.outputs.enabled == 'true' || inputs.mode == 'commit' }}",
-                {"node-version-file": "${{ github.action_path }}/.nvmrc"},
-            )
+        assert [step["with"] for step in node_steps] == [
+            {"node-version-file": "${{ github.action_path }}/.nvmrc"}
         ]
+
+        assert not [step for step in node_steps if "if" in step]
+
+    def test_every_run_refreshes_and_reports_a_failure_last(self) -> None:
+        """Test that a failed refresh lets the sync finish before failing the run."""
+
+        steps = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+        refresh = next(step for step in steps if step.get("id") == "refresh")
+
+        assert "refresh-external-resources" in refresh["run"]
+        assert "if" not in refresh
+        assert refresh["continue-on-error"] is True
+        assert steps[-1]["if"] == "${{ steps.refresh.outcome == 'failure' }}"
+        assert "exit 1" in steps[-1]["run"]
 
     def test_agent_sync_workflow_runs_on_feature_branches(self) -> None:
         """Test that repository mirroring is not restricted to the default branch."""
