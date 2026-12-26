@@ -13,9 +13,7 @@ directory.
 - Writes generated files at the repository root or under a directory you choose.
 - Supports direct commits, pull requests, and read-only dry runs.
 
-## Examples
-
-### Mirror Agent Configuration
+## Example
 
 Use this workflow to mirror `.agents/`, and update registered external sources, whenever its
 configuration changes on `main`.
@@ -28,32 +26,6 @@ on:
     branches: [main]
     paths:
       - ".agents/**"
-
-permissions:
-  contents: write
-
-jobs:
-  sync:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julien777z/agent-sync-action@v0
-```
-
-### Sync on a Schedule
-
-Add a schedule to pick up external source updates between configuration changes.
-
-```yaml
-name: Agent Sync
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - ".agents/**"
-  schedule:
-    - cron: "0 6 * * 1" # every Monday
 
 permissions:
   contents: write
@@ -83,27 +55,6 @@ jobs:
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
 
 Only the directories and files your repository uses are required.
-
-Register a reference collection with a directory path inside its upstream repository:
-
-```json
-{
-  "version": 1,
-  "resources": [
-    {
-      "kind": "directory",
-      "name": "design-reference",
-      "repo": "example/design-reference",
-      "source_path": "guides",
-      "update_on_sync": true
-    }
-  ]
-}
-```
-
-Agent Sync copies that directory and repository legal files to `resources/design-reference/`,
-and records its source in a small marker file. It does not expose the directory as a skill or
-generate harness skill mirrors.
 
 Skills may sit in folders — `skills/review/lint-diff/` — and the folders are yours to organize
 by. A directory holding a `SKILL.md` is a skill and everything beside it belongs to that skill;
@@ -435,6 +386,20 @@ For example, this installs the
   every run of the action. A source that cannot be fetched keeps its current files while everything
   else syncs, and the run then fails naming it.
 
+### Scheduled Updates
+
+To pick up upstream changes between edits to `.agents/`, add a schedule to the workflow's triggers:
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".agents/**"
+  schedule:
+    - cron: "0 6 * * 1" # every Monday
+```
+
 ### Category Folders
 
 Add `category` to keep a vendored skill beside the skills it belongs with. This entry installs the
@@ -452,6 +417,29 @@ same skill as `.agents/skills/frontend/react-best-practices`:
 ```
 
 Installed skills record their source URL and keep the upstream license files from the same revision.
+
+### Reference Directories
+
+Register a reference collection with a directory path inside its upstream repository:
+
+```json
+{
+  "version": 1,
+  "resources": [
+    {
+      "kind": "directory",
+      "name": "design-reference",
+      "repo": "example/design-reference",
+      "source_path": "guides",
+      "update_on_sync": true
+    }
+  ]
+}
+```
+
+Agent Sync copies that directory and repository legal files to `resources/design-reference/`,
+and records its source in a small marker file. It does not expose the directory as a skill or
+generate harness skill mirrors.
 
 ## Local Development
 
