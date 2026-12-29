@@ -6,11 +6,7 @@ from typing import Final
 from agent_sync.config import ActionConfig
 from agent_sync.document import read_skill_document, render_front_matter
 from agent_sync.external_resources.github import copy_legal_files, download_snapshot, resolve_revision
-from agent_sync.external_resources.installer import (
-    install_skill,
-    locate_skill_directory,
-    supplement_root_assets,
-)
+from agent_sync.external_resources.installer import install_skill
 from agent_sync.models.registry import ExternalSkill
 from agent_sync.skill_tree import locate_skill_by_name
 from agent_sync.utils import AgentSyncError, replace_tree, trees_differ
@@ -22,7 +18,7 @@ LOCAL_SHORT_DESCRIPTION_KEY: Final[str] = "agent_sync_local_short_description"
 
 
 def install_upstream_skill(skill: ExternalSkill, working_directory: Path, config: ActionConfig) -> Path:
-    """Install one skill from a pinned upstream snapshot, with its root assets and legal files."""
+    """Install one skill from a pinned upstream snapshot, with its repository's legal files."""
 
     revision = resolve_revision(skill.repo)
     source_root = download_snapshot(skill.repo, revision, working_directory / "source")
@@ -40,18 +36,7 @@ def install_upstream_skill(skill: ExternalSkill, working_directory: Path, config
         ):
             raise AgentSyncError(f"Skill source must have SKILL.md and contain no links: {skill.source_path}")
 
-    install_skill(skill, working_directory, selected_root, config)
-
-    installed = locate_skill_directory(working_directory, skill.upstream_skill, excluded_root=source_root)
-    source_skill = (
-        selected_root
-        if skill.source_path is not None
-        else locate_skill_directory(source_root, skill.upstream_skill)
-    )
-
-    if source_skill == source_root:
-        supplement_root_assets(installed, source_root)
-
+    installed = install_skill(skill, working_directory, selected_root, config)
     copy_legal_files(installed, source_root, overwrite_existing=True)
 
     return installed

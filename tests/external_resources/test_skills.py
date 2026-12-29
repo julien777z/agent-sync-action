@@ -154,6 +154,24 @@ class TestExternalSkills:
         assert (vendored / "guide.md").read_text() == "Guide.\n"
         assert (vendored / "references/api.md").read_text() == "API.\n"
 
+    def test_harness_copy_does_not_block_vendoring(
+        self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace, vendored_skill: ExternalSkill
+    ) -> None:
+        """Test that a repository also holding a harness's copy of the skill still vendors it."""
+
+        document = "---\nname: upstream-skill\ndescription: A skill.\n---\n\nContent.\n"
+        stub_skill_upstream(
+            monkeypatch,
+            document,
+            files={".cursor/skills/upstream-skill/SKILL.md": document},
+            source_directory="skills/upstream-skill",
+        )
+
+        skills_dir = agents_dir(workspace) / "skills"
+
+        assert update_external_skill(vendored_skill, skills_dir, dry_run=False, config=ActionConfig())
+        assert "Content." in (skills_dir / vendored_skill.local_name / "SKILL.md").read_text()
+
     def test_vendor_renames_upstream_metadata_for_the_local_directory(
         self, tmp_path: Path, vendored_skill: ExternalSkill
     ) -> None:
@@ -202,30 +220,6 @@ class TestExternalSkills:
         assert "name: renamed-skill\n" in (installed / "SKILL.md").read_text()
         assert not harness_file.exists()
         assert other_asset.read_text() == "Skill reference.\n"
-
-    def test_root_assets_do_not_restore_upstream_metadata(
-        self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace, vendored_skill: ExternalSkill
-    ) -> None:
-        """Test that root asset copying cannot undo the local metadata rewrite."""
-
-        stub_skill_upstream(monkeypatch)
-
-        assert update_external_skill(
-            vendored_skill,
-            agents_dir(workspace) / "skills",
-            dry_run=False,
-            config=ActionConfig(),
-        )
-
-        assert (agents_dir(workspace) / "skills/local-skill/SKILL.md").read_text() == (
-            "---\n"
-            "name: local-skill\n"
-            "description: A skill.\n"
-            "metadata:\n"
-            "  source: https://github.com/example/repository\n"
-            "---\n\n"
-            "Content.\n"
-        )
 
     def test_first_install_uses_declared_category(
         self, monkeypatch: pytest.MonkeyPatch, workspace: Workspace, vendored_skill: ExternalSkill

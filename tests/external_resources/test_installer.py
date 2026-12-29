@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Literal
@@ -9,14 +10,12 @@ from agent_sync.document import parse_markdown
 from agent_sync.external_resources.installer import (
     SKILLS_CLI_AGENT,
     install_skill,
-    locate_skill_directory,
     normalize_upstream_front_matter,
-    supplement_root_assets,
 )
 from agent_sync.models.document import SkillFrontMatter
 from agent_sync.utils import AgentSyncError
 from test_utils.factories import ExternalSkillFactory, SkillFrontMatterFactory
-from tests.utils.sources import materialize_skill, materialize_tree
+from tests.utils.sources import materialize_skill
 
 
 class TestInstaller:
@@ -52,23 +51,23 @@ class TestInstaller:
         )
 
         captured: list[str] = []
-        captured_documents: list[str] = []
 
         def fake_run(command: list[str], *, directory: Path) -> subprocess.CompletedProcess[str]:
-            """Capture one installer invocation."""
+            """Capture one installer invocation and install the document it was given."""
 
             captured.extend(command)
-            captured_documents.append(document.read_text())
+            shutil.copytree(document.parent, directory / ".agents/skills/installed")
 
             return subprocess.CompletedProcess(command, 0, "", "")
 
         monkeypatch.setattr("agent_sync.external_resources.installer.run_command", fake_run)
 
         config = ActionConfig(skills_cli_version="0.0.0")
-        install_skill(ExternalSkillFactory.build(), tmp_path, source_root, config=config)
+        installed = install_skill(ExternalSkillFactory.build(), tmp_path, source_root, config=config)
+        installed_document = installed / "SKILL.md"
 
         installed_metadata, installed_body = parse_markdown(
-            captured_documents[0], SkillFrontMatter, str(document)
+            installed_document.read_text(), SkillFrontMatter, str(installed_document)
         )
 
         assert getattr(installed_metadata, field) == metadata.description
@@ -168,103 +167,22 @@ class TestInstaller:
 
         assert target.read_text() == original
 
-    def test_installed_skill_discovery_is_harness_neutral(self, tmp_path: Path) -> None:
-        """Test that staging discovery does not depend on one harness directory."""
-
-        source_root = tmp_path / "source/repository"
-        source_root.mkdir(parents=True)
-        (source_root / "SKILL.md").write_text(
-            "---\nname: source\ndescription: Source skill.\n---\n\nSource.\n"
-        )
-
-        installed = tmp_path / ".staging/skills/sample"
-        installed.mkdir(parents=True)
-        (installed / "SKILL.md").write_text(
-            "---\nname: sample\ndescription: Installed skill.\n---\n\nInstalled.\n"
-        )
-
-        assert locate_skill_directory(tmp_path, "sample", excluded_root=source_root) == installed
-
-    def test_source_discovery_prefers_canonical_skill_over_harness_copies(self, tmp_path: Path) -> None:
-        """Test that source discovery selects the canonical copy over harness mirrors."""
-
-        for prefix in (".agents", ".claude", ".cursor", "plugin"):
-            directory = tmp_path / prefix / "skills/sample"
-            directory.mkdir(parents=True)
-            (directory / "SKILL.md").write_text("---\nname: sample\ndescription: A skill.\n---\n\nContent.\n")
-
-        assert locate_skill_directory(tmp_path, "sample") == (tmp_path / ".agents/skills/sample")
-
-    def test_root_skill_is_found_by_metadata(
-        self,
-        tmp_path: Path,
+    @pytest.mark.parametrize("names", [[], ["first", "second"]], ids=["none", "several"])
+    def test_unexpected_install_count_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, names: list[str]
     ) -> None:
-        """Test that root skills are found among sibling skill documents."""
+        """Test that an installer succeeding without leaving exactly one skill fails the update."""
 
-        (tmp_path / "SKILL.md").write_text("---\nname: root-skill\ndescription: Root skill.\n---\n\nRoot.\n")
-        nested = tmp_path / "skills/root-skill"
-        nested.mkdir(parents=True)
-        (nested / "SKILL.md").write_text(
-            "---\nname: root-skill\ndescription: Nested skill.\n---\n\nNested.\n"
-        )
+        def fake_run(command: list[str], *, directory: Path) -> subprocess.CompletedProcess[str]:
+            """Install a skill under each name and report success."""
 
-        assert locate_skill_directory(tmp_path, "root-skill") == tmp_path
+            for name in names:
+                document = directory / ".agents/skills" / name / "SKILL.md"
+                materialize_skill(document, SkillFrontMatterFactory.build(name=name))
 
-    def test_renamed_directory_is_found_by_metadata(self, tmp_path: Path) -> None:
-        """Test that a skill whose directory has another name is found by the name it declares."""
+            return subprocess.CompletedProcess(command, 0, "", "")
 
-        front_matter = SkillFrontMatterFactory.build()
-        neighbor = SkillFrontMatterFactory.build(name="neighbor")
-        materialize_skill(tmp_path / "renamed/SKILL.md", front_matter)
-        materialize_skill(tmp_path / "neighbor/SKILL.md", neighbor)
+        monkeypatch.setattr("agent_sync.external_resources.installer.run_command", fake_run)
 
-        assert locate_skill_directory(tmp_path, front_matter.name) == tmp_path / "renamed"
-
-    @pytest.mark.parametrize("directory", ["", "neighbor"], ids=["root", "neighbor"])
-    @pytest.mark.parametrize(
-        "content", [b"\xff", b"---\nname: [\n---\n"], ids=["undecodable", "invalid-yaml"]
-    )
-    def test_unreadable_neighbor_is_ignored(self, tmp_path: Path, directory: str, content: bytes) -> None:
-        """Test that an unreadable document elsewhere in a repository does not hide the wanted skill."""
-
-        front_matter = SkillFrontMatterFactory.build()
-        materialize_skill(tmp_path / "renamed/SKILL.md", front_matter)
-
-        unreadable = tmp_path / directory / "SKILL.md"
-        unreadable.parent.mkdir(exist_ok=True)
-        unreadable.write_bytes(content)
-
-        assert locate_skill_directory(tmp_path, front_matter.name) == tmp_path / "renamed"
-
-    def test_ambiguous_skill_fails(self, tmp_path: Path) -> None:
-        """Test that two directories matching one skill fail instead of vendoring either."""
-
-        front_matter = SkillFrontMatterFactory.build()
-
-        for collection in ("first", "second"):
-            materialize_skill(tmp_path / collection / front_matter.name / "SKILL.md", front_matter)
-
-        with pytest.raises(AgentSyncError, match=f"Could not locate one skill '{front_matter.name}'"):
-            locate_skill_directory(tmp_path, front_matter.name)
-
-    def test_build_files_are_not_supplemented(self, tmp_path: Path) -> None:
-        """Test that a repository root supplies its assets but none of its build or hidden files."""
-
-        source_root = tmp_path / "source"
-        destination = tmp_path / "installed"
-        destination.mkdir()
-        materialize_tree(
-            source_root,
-            {
-                "guide.md": "Guide.\n",
-                "references/api.md": "API.\n",
-                "package.json": "{}\n",
-                ".gitignore": "dist/\n",
-            },
-        )
-
-        supplement_root_assets(destination, source_root)
-
-        assert (destination / "guide.md").read_text() == "Guide.\n"
-        assert (destination / "references/api.md").read_text() == "API.\n"
-        assert {path.name for path in destination.iterdir()} == {"guide.md", "references"}
+        with pytest.raises(AgentSyncError, match=f"installed {len(names)} skills instead of one"):
+            install_skill(ExternalSkillFactory.build(), tmp_path, tmp_path / "source", ActionConfig())
