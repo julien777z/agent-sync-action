@@ -1,6 +1,6 @@
 [project]
 name = "agent-sync-action"
-version = "0.11.0"
+version = "0.11.1"
 description = "Keep your AI coding assistants in sync from a single shared setup."
 authors = [{ name = "julien777z" }]
 license = "MIT"
