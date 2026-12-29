@@ -6,8 +6,8 @@ from typing import Literal
 import pytest
 
 from agent_sync import utils
-from agent_sync.utils import AgentSyncError, run_command, trees_differ
-from tests.factories import materialize_tree
+from agent_sync.utils import AgentSyncError, replace_tree, run_command, trees_differ
+from tests.utils.sources import materialize_tree
 
 
 class TestUtils:
@@ -53,6 +53,20 @@ class TestUtils:
             extra.symlink_to("missing")
 
         assert trees_differ(source, destination)
+
+    def test_failed_replacement_restores_original(self, tmp_path: Path) -> None:
+        """Test that a tree that cannot take its destination leaves the current one in place."""
+
+        source, current, destination = (tmp_path / name for name in ("source", "current", "occupied"))
+        materialize_tree(source, {"guide.md": "new\n"})
+        materialize_tree(current, {"guide.md": "old\n"})
+        materialize_tree(destination, {"notes.md": "unrelated\n"})
+
+        with pytest.raises(OSError, match="not empty"):
+            replace_tree(source, destination, current)
+
+        assert (current / "guide.md").read_text() == "old\n"
+        assert [path.name for path in destination.iterdir()] == ["notes.md"]
 
     def test_stalled_command_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """Test that a command outlasting the time limit is stopped and reported without its later arguments."""

@@ -1,6 +1,5 @@
 import json
 import re
-import shutil
 from pathlib import Path
 from typing import Final
 
@@ -16,26 +15,12 @@ UNQUOTED_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
     r"^(description|short_description):[ \t]+([^\s\"'|>{\[\]&*!#].*:[ \t].*?)(?=\r?$)",
     re.MULTILINE,
 )
-TARBALL_EXCLUDES: Final[frozenset[str]] = frozenset(
-    {
-        "node_modules",
-        "dist",
-        "build",
-        "__pycache__",
-        "package.json",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "tsconfig.json",
-        "Makefile",
-    }
-)
 
 
 def install_skill(
     skill: ExternalSkill, working_directory: Path, source_root: Path, config: ActionConfig
-) -> None:
-    """Install one skill from a downloaded repository snapshot."""
+) -> Path:
+    """Install one skill from a downloaded repository snapshot and return its installed directory."""
 
     normalize_upstream_front_matter(source_root)
 
@@ -68,6 +53,16 @@ def install_skill(
             f"(exit {result.returncode}):\n{result.stdout}\n{result.stderr}"
         )
 
+    installed = [document.parent for document in working_directory.glob(".agents/skills/*/SKILL.md")]
+
+    if len(installed) != 1:
+        raise AgentSyncError(
+            f"`skills add {skill.repo} --skill {skill.upstream_skill}` installed {len(installed)} skills "
+            f"instead of one:\n{result.stdout}\n{result.stderr}"
+        )
+
+    return installed[0]
+
 
 def normalize_upstream_front_matter(source_root: Path) -> None:
     """Quote malformed plain-text descriptions before upstream skill discovery."""
@@ -76,8 +71,11 @@ def normalize_upstream_front_matter(source_root: Path) -> None:
         if document.is_symlink():
             continue
 
-        with document.open(encoding="utf-8", newline="") as source:
-            content = source.read()
+        try:
+            with document.open(encoding="utf-8", newline="") as source:
+                content = source.read()
+        except UnicodeDecodeError:
+            continue
 
         opening_delimiter = re.match(r"---\r?\n", content)
 
@@ -121,62 +119,3 @@ def quote_malformed_description(match: re.Match[str]) -> str:
     value, *comment = re.split(r"(?=[ \t]#)", match[2], maxsplit=1)
 
     return f"{match[1]}: {json.dumps(value, ensure_ascii=False)}{''.join(comment)}"
-
-
-def locate_skill_directory(
-    search_root: Path,
-    name: str,
-    excluded_root: Path | None = None,
-) -> Path:
-    """Locate one skill directory under a search root."""
-
-    documents = sorted(
-        path
-        for path in search_root.rglob("SKILL.md")
-        if excluded_root is None or excluded_root not in path.parents
-    )
-
-    canonical_document = search_root / ".agents" / "skills" / name / "SKILL.md"
-
-    if canonical_document in documents:
-        return canonical_document.parent
-
-    root_document = search_root / "SKILL.md"
-
-    if root_document in documents and read_skill_document(root_document)[0].name == name:
-        return search_root
-
-    directory_matches = [document.parent for document in documents if document.parent.name == name]
-
-    if len(directory_matches) == 1:
-        return directory_matches[0]
-
-    metadata_matches = [
-        document.parent for document in documents if read_skill_document(document)[0].name == name
-    ]
-
-    if len(metadata_matches) == 1:
-        return metadata_matches[0]
-
-    if not directory_matches and not metadata_matches and len(documents) == 1:
-        return documents[0].parent
-
-    raise AgentSyncError(
-        f"Could not locate one skill '{name}' under {search_root} "
-        f"(found: {[str(path.parent.relative_to(search_root)) for path in documents]})"
-    )
-
-
-def supplement_root_assets(destination: Path, source_root: Path) -> None:
-    """Copy repository-root skill assets omitted by the installer."""
-
-    for entry in sorted(source_root.iterdir()):
-        if entry.name.startswith(".") or entry.name in TARBALL_EXCLUDES:
-            continue
-
-        target = destination / entry.name
-
-        if entry.is_dir():
-            shutil.copytree(entry, target, dirs_exist_ok=True)
-        else:
-            shutil.copy2(entry, target)

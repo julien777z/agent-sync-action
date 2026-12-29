@@ -21,6 +21,7 @@ test = [
     "polyfactory>=3.3.0",
     "pytest>=9.1.1",
     "pytest-env>=1.8.6",
+    "pytest-timeout>=2.4.0",
 ]
 
 [tool.uv]
@@ -31,10 +32,13 @@ module-name = "agent_sync"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = [".", "src", ".github/scripts"]
 addopts = "-ra"
 filterwarnings = ["error"]
+timeout = 60
+session_timeout = 600
 env = [
+    "GIT_CONFIG_NOSYSTEM=1",
     "GH_TOKEN=test-token",
     "GITHUB_REPOSITORY=example/sync",
 ]
@@ -43,7 +47,8 @@ env = [
 line-length = 110
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "test_utils", "tests"]
+extraPaths = ["src", ".github/scripts"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
