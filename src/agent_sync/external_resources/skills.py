@@ -106,9 +106,6 @@ def move_skill_into_place(installed: Path, destination: Path, current: Path | No
         if parent.is_symlink() or (parent / "SKILL.md").exists():
             raise AgentSyncError(f"Skill category is occupied by a skill or link: {parent}")
 
-    if current is not None and current != destination and current in destination.parents:
-        raise AgentSyncError(f"Skill destination is inside its existing directory: {destination}")
-
     replace_tree(installed, destination, current)
 
     if current is None or current == destination:
