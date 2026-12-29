@@ -2,7 +2,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
+from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -13,6 +16,7 @@ class AgentSyncError(ValueError):
     """Report invalid canonical input or an unsafe generated state."""
 
 
+COMMAND_TIMEOUT: Final[timedelta] = timedelta(minutes=5)
 SAFE_SLUG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 type Slug = Annotated[str, StringConstraints(pattern=SAFE_SLUG_PATTERN.pattern)]
@@ -29,6 +33,26 @@ def escapes_base_directory(value: Path) -> bool:
     """Report whether a path is absolute or reaches outside its base with a parent segment."""
 
     return value.is_absolute() or ".." in value.parts
+
+
+def run_command(
+    command: list[str], *, directory: Path, environment: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run one command in a directory within the time limit and capture its output."""
+
+    try:
+        return subprocess.run(
+            command,
+            cwd=directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=COMMAND_TIMEOUT.total_seconds(),
+        )
+    except subprocess.TimeoutExpired:
+        # A later argument can be a remote URL holding a token, and the original error quotes them all.
+        raise AgentSyncError(f"`{' '.join(command[:2])}` timed out after {COMMAND_TIMEOUT}") from None
 
 
 def read_source_text(path: Path) -> str:

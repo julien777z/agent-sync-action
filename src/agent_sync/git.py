@@ -3,7 +3,7 @@ import subprocess
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from agent_sync.utils import AgentSyncError
+from agent_sync.utils import AgentSyncError, run_command
 
 
 def run_git(
@@ -14,13 +14,10 @@ def run_git(
 ) -> subprocess.CompletedProcess[str]:
     """Run one git command in a directory, raising with its diagnostics on an unexpected exit code."""
 
-    result = subprocess.run(
+    result = run_command(
         ["git", *arguments],
-        cwd=directory,
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(environment or {})},
+        directory=directory,
+        environment={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(environment or {})},
     )
 
     # An argument can be a remote URL holding a token, so the error names the subcommand alone.

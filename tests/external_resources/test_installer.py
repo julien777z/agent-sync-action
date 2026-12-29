@@ -54,14 +54,7 @@ class TestInstaller:
         captured: list[str] = []
         captured_documents: list[str] = []
 
-        def fake_run(
-            command: list[str],
-            *,
-            cwd: Path,
-            capture_output: bool,
-            text: bool,
-            check: bool,
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(command: list[str], *, directory: Path) -> subprocess.CompletedProcess[str]:
             """Capture one installer invocation."""
 
             captured.extend(command)
@@ -69,7 +62,7 @@ class TestInstaller:
 
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        monkeypatch.setattr("agent_sync.external_resources.installer.subprocess.run", fake_run)
+        monkeypatch.setattr("agent_sync.external_resources.installer.run_command", fake_run)
 
         config = ActionConfig(skills_cli_version="0.0.0")
         install_skill(ExternalSkillFactory.build(), tmp_path, source_root, config=config)

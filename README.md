@@ -13,12 +13,10 @@ directory.
 - Writes generated files at the repository root or under a directory you choose.
 - Supports direct commits, pull requests, and read-only dry runs.
 
-## Examples
+## Example
 
-### Mirror Agent Configuration
-
-Use this workflow to mirror `.agents/` whenever its configuration changes on
-`main`.
+Use this workflow to mirror `.agents/`, and update registered external sources, whenever its
+configuration changes on `main`.
 
 ```yaml
 name: Agent Sync
@@ -40,31 +38,6 @@ jobs:
       - uses: julien777z/agent-sync-action@v0
 ```
 
-### Sync External Sources
-
-Use this scheduled workflow to install registered external skills and reference
-directories, then mirror any resulting skill changes.
-
-```yaml
-name: Sync External Sources
-
-on:
-  schedule:
-    - cron: "0 6 * * 1" # every Monday
-
-permissions:
-  contents: write
-
-jobs:
-  sync:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julien777z/agent-sync-action@v0
-        with:
-          refresh-external-resources: true
-```
-
 ## Layout
 
 | Path | Purpose |
@@ -82,27 +55,6 @@ jobs:
 | `resources/` | Vendored reference directories, preserved as files rather than mirrored as skills. |
 
 Only the directories and files your repository uses are required.
-
-Register a reference collection with a directory path inside its upstream repository:
-
-```json
-{
-  "version": 1,
-  "resources": [
-    {
-      "kind": "directory",
-      "name": "design-reference",
-      "repo": "example/design-reference",
-      "source_path": "guides",
-      "update_on_sync": true
-    }
-  ]
-}
-```
-
-Agent Sync copies that directory and repository legal files to `resources/design-reference/`,
-and records its source in a small marker file. It does not expose the directory as a skill or
-generate harness skill mirrors.
 
 Skills may sit in folders — `skills/review/lint-diff/` — and the folders are yours to organize
 by. A directory holding a `SKILL.md` is a skill and everything beside it belongs to that skill;
@@ -123,12 +75,11 @@ linked folders is an error.
 | Input | Default | Purpose |
 |---|---|---|
 | `github-token` | `${{ github.token }}` | Token used to commit, push, or open a pull request. |
-| `refresh-external-resources` | `false` | Update registered external skills and resources before mirroring. |
 | `skills-cli-version` | *(tested version)* | Version of the skills CLI used to update external skills, when you need a different one. |
 | `mode` | `commit` | Persist changes with `commit` or `pull-request`. |
 | `agents-dir` | `.agents` | Agent configuration source directory. |
 | `output-dir` | *(root)* | Directory holding the generated harness trees. |
-| `dry-run` | `false` | Report differences without writing or committing; mirror drift fails the run, external-skill differences are informational. |
+| `dry-run` | `false` | Report differences without writing or committing; mirror drift and external sources that cannot be fetched fail the run, available external updates are informational. |
 
 ## Options
 
@@ -398,7 +349,7 @@ path, anywhere the agent can reach, can have it run without a prompt.
 Codex command rules compare exact arguments and have no wildcard, and Cursor has no command rules,
 so neither gets a rule for a skill script.
 
-## External Skills
+## External Resources
 
 To add an external skill, find it on [skills.sh](https://www.skills.sh/), then add it to
 `.agents/external_resources.json`. Use its source repository and upstream slug, choose the local skill
@@ -435,9 +386,23 @@ For example, this installs the
 - `skill_name_override`: optional local name for the skill directory and `SKILL.md` front matter.
   The upstream skill still comes from `skill` (or `name` when `skill` is omitted). A refresh
   moves an existing vendored skill from `name` to `skill_name_override`.
-- `update_on_sync`: required. Set this to `true` to install the skill whenever external
-  resources refresh: when `refresh-external-resources` is `true`, or after a push changes
-  `.agents/external_resources.json`.
+- `update_on_sync`: required. Set this to `true` to install the skill's latest upstream version on
+  every run of the action. A source that cannot be fetched keeps its current files while everything
+  else syncs, and the run then fails naming it.
+
+### Scheduled Updates
+
+To pick up upstream changes between edits to `.agents/`, add a schedule to the workflow's triggers:
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".agents/**"
+  schedule:
+    - cron: "0 6 * * 1" # every Monday
+```
 
 ### Category Folders
 
@@ -457,6 +422,29 @@ same skill as `.agents/skills/frontend/react-best-practices`:
 
 Installed skills record their source URL and keep the upstream license files from the same revision.
 A source repository holding a symlink that points outside itself is refused.
+
+### Reference Directories
+
+Register a reference collection with a directory path inside its upstream repository:
+
+```json
+{
+  "version": 1,
+  "resources": [
+    {
+      "kind": "directory",
+      "name": "design-reference",
+      "repo": "example/design-reference",
+      "source_path": "guides",
+      "update_on_sync": true
+    }
+  ]
+}
+```
+
+Agent Sync copies that directory and repository legal files to `resources/design-reference/`,
+and records its source in a small marker file. It does not expose the directory as a skill or
+generate harness skill mirrors.
 
 ## Local Development
 

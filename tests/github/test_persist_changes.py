@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from agent_sync.models.registry import ResourcesRegistry
 from agent_sync.reconciliation import mirror_harnesses
 from agent_sync.utils import AgentSyncError
 from persist_changes import (
@@ -16,9 +15,7 @@ from persist_changes import (
     configure_push_access,
     persist_changes,
 )
-from test_utils.factories import ExternalDirectoryFactory
 from test_utils.models.checkout import RacingSyncCheckout
-from test_utils.models.upstream import GitHubUpstream
 from tests.utils.programs import SCRIPTS_DIR
 from tests.utils.repositories import commit_files, remote_log
 
@@ -126,29 +123,6 @@ class TestPersistChanges:
 
         with pytest.raises(AgentSyncError, match=f"CONFLICT.*{mirror}"):
             persist_changes(racing_sync_checkout.workspace, "commit", "main")
-
-    def test_rebased_registry_is_vendored(
-        self, racing_sync_checkout: RacingSyncCheckout, github_upstream: GitHubUpstream
-    ) -> None:
-        """Test that a registry pushed meanwhile is vendored into the one sync commit."""
-
-        resource = ExternalDirectoryFactory.build(repo=github_upstream.repository, source_path=".")
-        registry = ResourcesRegistry(resources=[resource]).model_dump_json()
-        racer = racing_sync_checkout.racer
-        commit_files(racer, {".agents/external_resources.json": registry}, "register")
-        subprocess.run(["git", "push", "--quiet", "origin", "HEAD:main"], cwd=racer, check=True)
-
-        persist_changes(racing_sync_checkout.workspace, "commit", "main")
-
-        assert remote_log(racing_sync_checkout, "%s") == [SYNC_COMMIT_MESSAGE, "register", "initial"]
-
-        vendored = subprocess.check_output(
-            ["git", "show", f"main:.agents/resources/{resource.name}/SKILL.md"],
-            cwd=racing_sync_checkout.remote,
-            text=True,
-        )
-
-        assert vendored == (github_upstream.directory / "SKILL.md").read_text()
 
     def test_dropped_sync_commit_is_recommitted(
         self,

@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -28,32 +27,6 @@ def run_cli(arguments: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         check=False,
     )
-
-
-def decide_refresh(root: Path, before: str, event: str = "push", force: str = "false") -> str:
-    """Run the refresh decision script in a checkout and return the step output it writes."""
-
-    output = root / "action-output"
-
-    subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPTS_DIR / "refresh_external_resources.py"),
-            "--force",
-            force,
-            "--event",
-            event,
-            "--before",
-            before,
-            "--agents-dir",
-            "./.agents",
-        ],
-        cwd=root,
-        env={**os.environ, "GITHUB_OUTPUT": str(output)},
-        check=True,
-    )
-
-    return output.read_text()
 
 
 def list_codex_hook_trust(root: Path) -> dict[str, str]:

@@ -60,6 +60,7 @@ class TestGitHubSnapshots:
             text: bool,
             check: bool,
             env: dict[str, str],
+            timeout: float,
         ) -> subprocess.CompletedProcess[str]:
             """Return an invalid revision lookup result."""
 

@@ -8,8 +8,6 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from agent_sync.config import ActionConfig
-from agent_sync.external_resources.sync import registry_changed, sync_external_resources
 from agent_sync.git import run_git
 from agent_sync.models.workspace import Workspace
 from agent_sync.reconciliation import mirror_harnesses
@@ -99,11 +97,7 @@ def push_with_rebase(workspace: Workspace, ref: str) -> None:
     root = workspace.root
 
     for attempt in range(1, PUSH_ATTEMPTS + 1):
-        previous_head = run_git("rev-parse", "HEAD", directory=root).stdout.strip()
         run_git("pull", "--rebase", "origin", ref, directory=root)
-
-        if registry_changed(workspace, previous_head):
-            sync_external_resources(workspace, dry_run=False, config=ActionConfig())
 
         mirror_harnesses(workspace, dry_run=False)
 

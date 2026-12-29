@@ -8,16 +8,6 @@ DRY_RUN_FLAG: Final[str] = "${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
 FLAG_VARIABLE: Final[re.Pattern[str]] = re.compile(r'(--[a-z-]+) "\$([A-Z_]+)"')
 
 STEP_INPUTS: Final[dict[str, tuple[str, dict[str, str], dict[str, str]]]] = {
-    "Decide external-resource refresh": (
-        'python "$GITHUB_ACTION_PATH/.github/scripts/refresh_external_resources.py"',
-        {
-            "--force": "${{ inputs.refresh-external-resources }}",
-            "--event": "${{ github.event_name }}",
-            "--before": "${{ github.event.before }}",
-            "--agents-dir": "${{ inputs.agents-dir }}",
-        },
-        {},
-    ),
     "Refresh external resources": (
         "python -m agent_sync refresh-external-resources",
         {"--agents-dir": "${{ inputs.agents-dir }}"},
@@ -36,10 +26,7 @@ STEP_INPUTS: Final[dict[str, tuple[str, dict[str, str], dict[str, str]]]] = {
             "--mode": "${{ inputs.mode }}",
             "--ref": "${{ github.ref_name }}",
         },
-        {
-            "AGENT_SYNC_SKILLS_CLI_VERSION": "${{ inputs.skills-cli-version }}",
-            "GH_TOKEN": "${{ inputs.github-token }}",
-        },
+        {"GH_TOKEN": "${{ inputs.github-token }}"},
     ),
     "Verify sync idempotence": (
         "python -m agent_sync mirror-harnesses",
@@ -69,10 +56,6 @@ class TestAction:
                 "description": "Token used to commit and push changes (or open a pull request).",
                 "default": "${{ github.token }}",
             },
-            "refresh-external-resources": {
-                "description": "Force vendoring external skills and resources from the registry before mirroring.",
-                "default": "false",
-            },
             "skills-cli-version": {
                 "description": (
                     "Version of the skills CLI used to update external skills; empty uses the version "
@@ -99,8 +82,8 @@ class TestAction:
             },
             "dry-run": {
                 "description": (
-                    "Report changes without writing; harness mirror drift fails while external updates "
-                    "remain informational."
+                    "Report changes without writing; harness mirror drift and external resources that "
+                    "cannot be fetched fail, while available external updates are informational."
                 ),
                 "default": "false",
             },
@@ -144,20 +127,30 @@ class TestAction:
 
         assert "uv run --locked python -m agent_sync mirror-harnesses" in workflow_text
         assert "uses: ./" in workflow_text
-        assert 'refresh-external-resources: "true"' in workflow_text
 
-    def test_sets_up_node_when_vendoring_may_run(self) -> None:
-        """Test that Node setup covers initial and post-rebase vendoring."""
+    def test_reads_the_node_version_from_the_version_file(self) -> None:
+        """Test that Node setup uses the action's own version file."""
 
         steps = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
         node_steps = [step for step in steps if step.get("uses", "").startswith("actions/setup-node@")]
 
-        assert [(step["if"], step["with"]) for step in node_steps] == [
-            (
-                "${{ steps.refresh.outputs.enabled == 'true' || inputs.mode == 'commit' }}",
-                {"node-version-file": "${{ github.action_path }}/.nvmrc"},
-            )
+        assert [step["with"] for step in node_steps] == [
+            {"node-version-file": "${{ github.action_path }}/.nvmrc"}
         ]
+
+        assert not [step for step in node_steps if "if" in step]
+
+    def test_every_run_refreshes_and_reports_a_failure_last(self) -> None:
+        """Test that a failed refresh lets the sync finish before failing the run."""
+
+        steps = yaml.safe_load(Path("action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+        refresh = next(step for step in steps if step.get("id") == "refresh")
+
+        assert "refresh-external-resources" in refresh["run"]
+        assert "if" not in refresh
+        assert refresh["continue-on-error"] is True
+        assert steps[-1]["if"] == "${{ steps.refresh.outcome == 'failure' }}"
+        assert "exit 1" in steps[-1]["run"]
 
     def test_agent_sync_workflow_runs_on_feature_branches(self) -> None:
         """Test that repository mirroring is not restricted to the default branch."""
